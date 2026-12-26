@@ -78,3 +78,9 @@ I keep host-specific policy in `src/padhold/src/input_host.rs`. The VODKA profil
 I saw two JaviMap registrations in one VODKA session. Both copies could issue an opening-time F6 release. I added a process-local ownership object so cooperating builds register only one input owner. Older copies without this guard can still conflict. I recommend removing duplicate installations and restarting the game before testing.
 
 I tested the ownership claim and release in a unit test. I still need in-game verification with TrueKeys absent, VODKA absent, and repeated JaviMap toggles.
+
+### VODKA cursor after closing the panel
+
+My latest log showed one JaviMap input owner and a skipped duplicate. F6 still changed the detected VODKA state with the panel closed. The previous TrueKeys patch resumed its cursor watchdog on panel close, which could hide or pin VODKA's cursor.
+
+I updated the optional TrueKeys patch to yield cursor management for the whole VODKA session. TrueKeys input resumes when JaviMap closes. On other hosts, cursor management follows the existing behavior unless JaviMap is open. I still need to verify visible cursor behavior in game.

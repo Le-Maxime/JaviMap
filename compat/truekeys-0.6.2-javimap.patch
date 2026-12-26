@@ -13,7 +13,7 @@ index b051299..34c10ce 100644
          return r;
      }
 diff --git a/crates/controls/src/confine.rs b/crates/controls/src/confine.rs
-index f510034..3937a55 100644
+index f510034..414fa51 100644
 --- a/crates/controls/src/confine.rs
 +++ b/crates/controls/src/confine.rs
 @@ -197,6 +197,7 @@ mod window {
@@ -24,7 +24,7 @@ index f510034..3937a55 100644
      /// Periodic watchdog timestamp (ms) for catching external cursor unhide/unpin in play.
      static LAST_WATCH_MS: AtomicU64 = AtomicU64::new(0);
      /// The window is being moved or sized, or its menu is open.
-@@ -206,6 +207,19 @@ mod window {
+@@ -206,9 +207,23 @@ mod window {
      static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
      static FOCUS: host::lock::Lock<Refocus> = host::lock::Lock::new(Refocus::new());
  
@@ -44,7 +44,11 @@ index f510034..3937a55 100644
      /// Updates `PLAY` and `WANT_OUT` from the game thread and wakes the window thread immediately
      /// on transitions (or if Windows/an overlay made the cursor visible again mid-play).
      pub fn sync_state(hwnd: Option<Hwnd>, play: bool, want_out: bool, now_ms: u64) {
-@@ -255,7 +269,7 @@ mod window {
++        if SUSPENDED.load(Relaxed) { return; }
+         let prev_play = PLAY.swap(play, Relaxed);
+         let prev_want = WANT_OUT.swap(want_out, Relaxed);
+         if host::native::on() {
+@@ -255,7 +270,7 @@ mod window {
  
      /// Keep a host's decision not to activate, and leave the title bar and borders to Windows.
      pub fn activation_result(msg: u32, lparam: isize, result: isize) -> isize {
@@ -53,7 +57,7 @@ index f510034..3937a55 100644
              2 // MA_ACTIVATEANDEAT
          } else {
              result
-@@ -264,6 +278,7 @@ mod window {
+@@ -264,6 +279,7 @@ mod window {
  
      /// Before the host's and the game's own handling of a message.
      pub fn before(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) {
@@ -61,7 +65,7 @@ index f510034..3937a55 100644
          match msg {
              WM_KILLFOCUS | WM_ACTIVATEAPP | WM_ACTIVATE
                  if msg == WM_KILLFOCUS || wparam & 0xFFFF == 0 => {
-@@ -319,7 +334,7 @@ mod window {
+@@ -319,7 +335,7 @@ mod window {
      /// `WM_SETCURSOR` over the game's picture: the arrow while a menu wants it out, none in play.
      /// `true`: handled (the window procedure returns 1).
      pub fn set_cursor(hwnd: Hwnd, lparam: isize) -> bool {
@@ -70,7 +74,7 @@ index f510034..3937a55 100644
              return false;
          }
          if WANT_OUT.load(Relaxed) {
-@@ -335,6 +350,11 @@ mod window {
+@@ -335,6 +351,11 @@ mod window {
  
      /// After it: whatever the host did to the clip is put right at once.
      pub fn after(hwnd: Hwnd, msg: u32) {
@@ -84,10 +88,10 @@ index f510034..3937a55 100644
          }
 diff --git a/crates/controls/src/javimap.rs b/crates/controls/src/javimap.rs
 new file mode 100644
-index 0000000..147ad8c
+index 0000000..151cc43
 --- /dev/null
 +++ b/crates/controls/src/javimap.rs
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,76 @@
 +//! Optional JaviMap cooperation. No event means normal TrueKeys behavior.
 +use core::sync::atomic::{AtomicBool, Ordering};
 +
@@ -115,7 +119,7 @@ index 0000000..147ad8c
 +                return false;
 +            }
 +            RETRY.store(now.saturating_add(250), Ordering::Relaxed);
-+            let kernel = host::win::module("kernel32.dll");
++            let kernel = unsafe { host::win::module("kernel32.dll") };
 +            if kernel == 0 { return false; }
 +            let open = host::win::exported(kernel, "OpenEventW");
 +            let pid = host::win::exported(kernel, "GetCurrentProcessId");
@@ -140,8 +144,32 @@ index 0000000..147ad8c
 +
 +#[cfg(test)]
 +pub fn update() -> bool { false }
++
++// VODKA owns the Windows cursor even when JaviMap is closed.
++#[cfg(not(test))]
++pub fn vodka_host() -> bool {
++    use core::sync::atomic::AtomicU8;
++    use crate::host;
++    static HOST: AtomicU8 = AtomicU8::new(0);
++    let cached = HOST.load(Ordering::Acquire);
++    if cached != 0 { return cached == 1; }
++    let kernel = unsafe { host::win::module("kernel32.dll") };
++    let addr = unsafe { host::win::exported(kernel, "GetModuleFileNameW") };
++    if addr == 0 { return false; }
++    let get: extern "system" fn(usize, *mut u16, u32) -> u32 = unsafe { core::mem::transmute(addr) };
++    let mut path = [0u16; 32768];
++    let n = get(0, path.as_mut_ptr(), path.len() as u32) as usize;
++    if n == 0 || n >= path.len() { return false; }
++    let name = path[..n].rsplit(|&c| c == b'\\' as u16 || c == b'/' as u16).next().unwrap_or(&[]);
++    let vodka = alloc::string::String::from_utf16_lossy(name).eq_ignore_ascii_case("vodka.exe");
++    HOST.store(if vodka { 1 } else { 2 }, Ordering::Release);
++    vodka
++}
++
++#[cfg(test)]
++pub fn vodka_host() -> bool { false }
 diff --git a/crates/controls/src/lib.rs b/crates/controls/src/lib.rs
-index 710ecf3..698578c 100644
+index 710ecf3..520c313 100644
 --- a/crates/controls/src/lib.rs
 +++ b/crates/controls/src/lib.rs
 @@ -19,6 +19,7 @@ extern crate alloc;
@@ -158,7 +186,7 @@ index 710ecf3..698578c 100644
  
 +        // JaviMap owns input while its optional process-local event is signaled.
 +        let javimap_open = crate::javimap::update();
-+        crate::confine::suspend(host::os::focused_window(), javimap_open);
++        crate::confine::suspend(host::os::focused_window(), javimap_open || crate::javimap::vodka_host());
 +        if javimap_open {
 +            camera::NATIVE_ON.store(false, Ordering::Release);
 +            let _ = camera::take();
