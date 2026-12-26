@@ -6,7 +6,7 @@ I could move JaviMap's cursor, but moving the mouse also rotated the camera. VOD
 
 I tested the previous PR revision in Story Mode. Repeatedly opening and closing JaviMap worked. Mouse movement, clicks, wheel scrolling and camera stability all appeared correct. I tested mouse and keyboard only. Controller input and non-VODKA hosts remain untested.
 
-I also pressed F6 with JaviMap open and saw two cursors. The opening state check worked when I enabled F6 before opening the panel. The first guard blocked later F6 presses but the opening release then failed. I revised the guard to allow my own queued release. This revision still needs an in-game test.
+I also pressed F6 with JaviMap open and saw two cursors. The opening state check worked when I enabled F6 before opening the panel. The first guard blocked later F6 presses but the opening release then failed. I revised the guard to allow my own queued release. My latest VODKA test appears successful with the revised behavior. I have not tested controller input or another host.
 
 ## How I approached it
 
@@ -38,9 +38,9 @@ With the game closed, copy `target/release/gta6_map_pad_hold.dll` to the mod dir
 
 ## Verify and recover
 
-1. In offline Story Mode, open JaviMap with PageUp. Move the cursor, click entries and scroll. Press F6 while the panel is open and check that the camera stays still and no second cursor appears. Close the panel and check that F6 works again.
+1. In offline Story Mode, open JaviMap with the configured toggle key. Move the cursor, click entries and scroll. Press F6 while the panel is open and check that the camera stays still and no second cursor appears. Close the panel and check that F6 works again.
 2. Close the panel and check normal camera movement, clicks and controller input. Repeat after Alt+Tab and with BBC and other usual mods enabled.
 3. Check the ViceHook log for `JaviMap raw reader: registration confirmed`, the installed import count and the blocked motion counters. A missing reader or failed registration leaves the raw filter inactive.
 4. If input remains broken, record the VODKA and ViceHook versions, installed import count, reader status, relevant log lines and other input mods. Close the game and restore the previous ASI and its matching files. Remove the new reader only if no other installation uses it.
 
-I recommend testing with VODKA's cursor both on and off before opening JaviMap, then checking another ViceHook host before merging. The unit tests cover mouse-packet clearing and preservation of keyboard and short packets. They do not replace in-game compatibility testing.
+I recommend testing with VODKA's cursor both on and off before opening JaviMap, then checking another ViceHook host and controller input before merging. The unit tests cover mouse-packet clearing and preservation of keyboard and short packets. They do not replace in-game compatibility testing.
