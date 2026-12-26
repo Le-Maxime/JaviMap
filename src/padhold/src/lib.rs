@@ -44,6 +44,9 @@ extern "system" {
     fn CreateThread(attrs: *mut c_void, stack: usize, start: extern "system" fn(*mut c_void) -> u32,
                     param: *mut c_void, flags: u32, tid: *mut u32) -> *mut c_void;
     fn CloseHandle(h: *mut c_void) -> i32;
+    fn GetCurrentProcessId() -> u32;
+    fn GetLastError() -> u32;
+    fn CreateEventW(attrs: *mut c_void, manual: i32, initial: i32, name: *const u16) -> *mut c_void;
     fn Sleep(ms: u32);
     fn GlobalLock(h: *mut c_void) -> *mut c_void;
     fn GlobalUnlock(h: *mut c_void) -> i32;
@@ -64,13 +67,15 @@ pub(crate) static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::
 pub(crate) static OPEN: AtomicBool = AtomicBool::new(false);
 static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
+// Keep the process-wide ownership object alive while this instance is registered.
+static INPUT_OWNER: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SUB_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 pub(crate) static OWN_MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static IMG_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
 static RAW_MOUSE_STARTED: AtomicBool = AtomicBool::new(false);
 
 mod img;
-mod raw_mouse;
+mod input_host;
 mod raw_filter;
 mod raw_relay;
 mod vodka_keys;
@@ -266,20 +271,23 @@ unsafe fn script_main_impl() {
         }
     }
     
-    if !RAW_MOUSE_STARTED.swap(true, Ordering::AcqRel) {
-        let gm_p = proc(vh, "getMouseState") as usize;
-        if raw_filter::is_vodka() {
-            raw_relay::start(gm_p, emit_ptr, log as usize);
-        } else {
-            raw_mouse::start(gm_p, emit_ptr, log as usize);
+    if !input_host::current().is_vodka() {
+        let mut pinned = null_mut();
+        if GetModuleHandleExW(5, script_main as *const () as *const u16, &mut pinned) == 0 {
+            log_line(Some(log), "JaviMap: could not pin input module");
+            return;
         }
     }
+    if !RAW_MOUSE_STARTED.swap(true, Ordering::AcqRel) {
+        // Keep raw-input registration outside the game for every host.
+        raw_relay::start(0, emit_ptr, log as usize);
+    }
     let mut was = false;
-    if raw_filter::is_vodka() && !truekeys_panel::initialize() {
+    if input_host::current().is_vodka() && !truekeys_panel::initialize() {
         log_line(Some(log), "JaviMap: optional TrueKeys panel event unavailable");
     }
-    let filter_count = if raw_filter::is_vodka() { raw_filter::install() } else { 0 };
-    if raw_filter::is_vodka() {
+    let filter_count = input_host::current().install_mouse_filter();
+    if input_host::current().is_vodka() {
         log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
     }
     let mut guard_failed = false;
@@ -291,7 +299,7 @@ unsafe fn script_main_impl() {
     let mut clip_seq = 0u32;
     loop {
         let open = OPEN.load(Ordering::Relaxed);
-        if raw_filter::is_vodka() {
+        if input_host::current().is_vodka() {
             let f6 = vodka_keys::f6_down();
             let state = vodka_keys::cursor_state();
             if f6 != last_f6 || state != last_cursor_state {
@@ -340,12 +348,12 @@ unsafe fn script_main_impl() {
             clip_synced = false;
         }
         if open != was {
-            if raw_filter::is_vodka() {
+            if input_host::current().is_vodka() {
                 truekeys_panel::set(open);
             }
             was = open;
             if open {
-                if raw_filter::is_vodka() {
+                if input_host::current().is_vodka() {
                     let status = vodka_keys::release_cursor();
                     log_line(Some(log), &format!("JaviMap: VODKA cursor release: {}", status));
                     if status == "F6 queued" {
@@ -361,7 +369,42 @@ unsafe fn script_main_impl() {
     }
 }
 
+// A launcher can load the same ASI from multiple paths. Only one copy may
+// subscribe to panel events and issue cursor releases in this process.
+unsafe fn claim_input_owner() -> bool {
+    let name = wide(&format!(r"Local\JaviMap.InputOwner.v1.{}", GetCurrentProcessId()));
+    let handle = CreateEventW(null_mut(), 1, 0, name.as_ptr());
+    let error = GetLastError();
+    if handle.is_null() { return false; }
+    if error == 183 {
+        CloseHandle(handle);
+        return false;
+    }
+    INPUT_OWNER.store(handle, Ordering::Release);
+    true
+}
+
+unsafe fn release_input_owner() {
+    let handle = INPUT_OWNER.swap(null_mut(), Ordering::AcqRel);
+    if !handle.is_null() { CloseHandle(handle); }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    #[test]
+    fn only_one_copy_can_claim_input() {
+        unsafe {
+            assert!(super::claim_input_owner());
+            assert!(!super::claim_input_owner());
+            super::release_input_owner();
+            assert!(super::claim_input_owner());
+            super::release_input_owner();
+        }
+    }
+}
+
 unsafe extern "C" fn on_unload() {
+    release_input_owner();
     vodka_keys::stop_guard();
     truekeys_panel::set(false);
     OPEN.store(false, Ordering::Release);
@@ -392,25 +435,31 @@ unsafe fn try_register(vh: Hmodule) -> bool {
     if hold.is_null() || wait.is_null() || log.is_null() || sub_p.is_null() || reg_p.is_null() {
         return false;
     }
-    if raw_filter::is_vodka() && proc(vh, "unloadHandlerRegister").is_null() {
+    if input_host::current().is_vodka() && proc(vh, "unloadHandlerRegister").is_null() {
         return false;
     }
     if REGISTERED.swap(true, Ordering::AcqRel) {
         return true;
     }
     let log_fn: FnLogLine = std::mem::transmute(log);
+    if !claim_input_owner() {
+        log_line(Some(log_fn), "JaviMap: input owner already claimed or unavailable; skipping duplicate registration");
+        // Stop this copy's registration worker from retrying.
+        return true;
+    }
     let sub: FnEventSubscribe = std::mem::transmute(sub_p);
     let reg: FnScriptRegister = std::mem::transmute(reg_p);
     let id = sub(module, EVENT_NAME.as_ptr(), on_event, null_mut());
     if id <= 0 {
+        release_input_owner();
         REGISTERED.store(false, Ordering::Release);
         if !SUB_FAIL_LOGGED.swap(true, Ordering::Relaxed) {
             log_line(Some(log_fn), "gta6-map-pad-hold: eventSubscribe failed");
         }
         return false;
     }
-    if raw_filter::is_vodka() {
-        let unload = proc(vh, "unloadHandlerRegister");
+    let unload = proc(vh, "unloadHandlerRegister");
+    if !unload.is_null() {
         let register_unload: unsafe extern "C" fn(Hmodule, unsafe extern "C" fn()) = std::mem::transmute(unload);
         register_unload(module, on_unload);
     }

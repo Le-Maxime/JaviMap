@@ -68,3 +68,13 @@ After restarting VODKA, I will press and briefly hold F6 with the panel closed, 
 ### Cursor ownership follow-up
 
 I found that pausing the TrueKeys input tick left its window procedure enforcing cursor clipping. I updated the optional patch to yield that management while JaviMap is open and resume it when the panel closes. I need an in-game test of both cursor owners, repeated toggles and flicker.
+
+### Host selection and duplicate instances
+
+I use the separate raw reader for both VODKA and other ViceHook hosts. This avoids replacing the host's raw mouse registration in the game process. I include the reader beside the ASI for every host. TrueKeys is optional and no TrueKeys DLL is loaded by JaviMap.
+
+I keep host-specific policy in `src/padhold/src/input_host.rs`. The VODKA profile installs its executable import filter and F6 guard. The generic ViceHook profile uses the host's input blocking API. Future launcher policies can be added there. A launcher without ViceHook's script, event and input exports needs a separate adapter.
+
+I saw two JaviMap registrations in one VODKA session. Both copies could issue an opening-time F6 release. I added a process-local ownership object so cooperating builds register only one input owner. Older copies without this guard can still conflict. I recommend removing duplicate installations and restarting the game before testing.
+
+I tested the ownership claim and release in a unit test. I still need in-game verification with TrueKeys absent, VODKA absent, and repeated JaviMap toggles.
