@@ -2,11 +2,11 @@
 
 ## What I observed
 
-I could move JaviMap's cursor, but moving the mouse also rotated the camera. VODKA's F6 cursor mode stopped camera movement in my test. I want JaviMap to retain its own cursor without activating VODKA's cursor mode. I also need BBC for my intimacy mods, so I kept it in my setup. I have not established BBC as the cause of this input issue.
+Before my edits, JaviMap displayed a cursor that I could not move. Clicks registered inconsistently. I separately tested VODKA's F6 cursor mode and found that it stopped camera movement. I want JaviMap to own its cursor while open. I kept BBC for my intimacy mods and have not established it as the cause.
 
-I tested the previous PR revision in Story Mode. Repeatedly opening and closing JaviMap worked. Mouse movement, clicks, wheel scrolling and camera stability all appeared correct. I tested mouse and keyboard only. Controller input and non-VODKA hosts remain untested.
+After the cursor edits, I tested an earlier PR revision in Story Mode. Repeatedly opening and closing JaviMap worked. Mouse movement, clicks, wheel scrolling and camera stability all appeared correct. I tested mouse and keyboard only. Controller input and non-VODKA hosts remain untested.
 
-I also pressed F6 with JaviMap open and saw two cursors. The opening state check worked when I enabled F6 before opening the panel. The first guard blocked later F6 presses but the opening release then failed. I revised the guard to allow my own queued release. My latest VODKA test appears successful with the revised behavior. I completed the remaining in-game checks, including controller input, Alt+Tab and log review. I did not check non-ViceHook regressions. VODKA has shut down, so I could not test a newer VODKA build.
+I also pressed F6 with JaviMap open and saw two cursors. The opening state check worked when I enabled F6 before opening the panel. The first guard blocked later F6 presses but the opening release then failed. I revised the guard to allow my own queued release. My latest VODKA test appears successful with the revised behavior. I completed further in-game checks and log review. I have no verified controller result for the current build. I did not check non-ViceHook regressions. VODKA has shut down, so I could not test a newer VODKA build.
 
 ## How I approached it
 
