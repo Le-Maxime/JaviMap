@@ -1,10 +1,7 @@
 use std::{
     ffi::c_void,
     ptr::null_mut,
-    sync::{
-        atomic::{AtomicU8, AtomicUsize, Ordering},
-        OnceLock,
-    },
+    sync::{atomic::{AtomicU8, Ordering}, OnceLock},
 };
 
 type H = *mut c_void;
@@ -15,14 +12,6 @@ extern "system" {
     fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
     fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
     fn PostMessageW(window: H, message: u32, wparam: usize, lparam: isize) -> i32;
-    fn SetWindowsHookExW(
-        kind: i32,
-        callback: unsafe extern "system" fn(i32, usize, isize) -> isize,
-        module: H,
-        thread: u32,
-    ) -> H;
-    fn UnhookWindowsHookEx(hook: H) -> i32;
-    fn CallNextHookEx(hook: H, code: i32, wparam: usize, lparam: isize) -> isize;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -31,79 +20,9 @@ extern "system" {
 }
 
 static STATE: OnceLock<Option<usize>> = OnceLock::new();
-static HOOK: AtomicUsize = AtomicUsize::new(0);
-static WINDOW: AtomicUsize = AtomicUsize::new(0);
-// I use a reserved LPARAM bit to identify my own queued F6 release.
-const RELEASE_TAG: isize = 1 << 27;
 
-#[repr(C)]
-struct Message {
-    hwnd: H,
-    message: u32,
-    wparam: usize,
-    lparam: isize,
-    time: u32,
-    x: i32,
-    y: i32,
-    private: u32,
-}
-
-fn is_f6(message: u32, key: usize) -> bool {
-    matches!(message, 0x100 | 0x101 | 0x104 | 0x105) && key == 0x75
-}
-
-unsafe extern "system" fn get_message(code: i32, wparam: usize, lparam: isize) -> isize {
-    if code >= 0 && lparam != 0 && crate::OPEN.load(Ordering::Acquire) {
-        let message = &mut *(lparam as *mut Message);
-        if message.hwnd as usize == WINDOW.load(Ordering::Acquire)
-            && is_f6(message.message, message.wparam)
-        {
-            if message.lparam & RELEASE_TAG != 0 {
-                message.lparam &= !RELEASE_TAG;
-            } else {
-                // I discard other queued F6 messages for this window while my panel is open.
-                message.message = 0;
-                message.wparam = 0;
-                message.lparam = 0;
-            }
-        }
-    }
-    CallNextHookEx(null_mut(), code, wparam, lparam)
-}
-
-pub unsafe fn stop_guard() {
-    let hook = HOOK.swap(0, Ordering::AcqRel);
-    WINDOW.store(0, Ordering::Release);
-    if hook != 0 {
-        UnhookWindowsHookEx(hook as H);
-    }
-}
-
-pub unsafe fn sync_guard(open: bool, module: H) -> bool {
-    if !open {
-        stop_guard();
-        return true;
-    }
-    let window = GetForegroundWindow();
-    let mut pid = 0;
-    let thread = GetWindowThreadProcessId(window, &mut pid);
-    if window.is_null() || thread == 0 || pid != GetCurrentProcessId() {
-        stop_guard();
-        return false;
-    }
-    if WINDOW.load(Ordering::Acquire) == window as usize && HOOK.load(Ordering::Acquire) != 0 {
-        return true;
-    }
-    stop_guard();
-    WINDOW.store(window as usize, Ordering::Release);
-    let hook = SetWindowsHookExW(3, get_message, module, thread);
-    if hook.is_null() {
-        WINDOW.store(0, Ordering::Release);
-        false
-    } else {
-        HOOK.store(hook as usize, Ordering::Release);
-        true
-    }
+fn release_needed(state: u8) -> bool {
+    state == 1
 }
 
 // I match the F6 toggle and require both RIP-relative accesses to address the same byte.
@@ -188,7 +107,7 @@ pub unsafe fn release_cursor() -> &'static str {
     // I only send F6 when VODKA's toggle byte says its cursor is active.
     match (*(state as *const AtomicU8)).load(Ordering::Acquire) {
         0 => return "already off",
-        1 => {}
+        state if release_needed(state) => {}
         _ => return "invalid state",
     }
     let window = GetForegroundWindow();
@@ -201,13 +120,7 @@ pub unsafe fn release_cursor() -> &'static str {
     if scan == 0 {
         return "F6 scan code unavailable";
     }
-    let tag =
-        if WINDOW.load(Ordering::Acquire) == window as usize && HOOK.load(Ordering::Acquire) != 0 {
-            RELEASE_TAG
-        } else {
-            0
-        };
-    let down = 1 | (scan << 16) | tag;
+    let down = 1 | (scan << 16);
     let up = down | (1isize << 30) | (1isize << 31);
     // I queue the release so VODKA's message loop sees it normally.
     let pressed = PostMessageW(window, 0x100, 0x75, down) != 0;
@@ -239,12 +152,10 @@ mod tests {
         code
     }
     #[test]
-    fn only_f6_keyboard_messages_match() {
-        for message in [0x100, 0x101, 0x104, 0x105] {
-            assert!(is_f6(message, 0x75));
-            assert!(!is_f6(message, 0x74));
-        }
-        assert!(!is_f6(0xff, 0x75));
+    fn only_enabled_cursor_needs_release() {
+        assert!(!release_needed(0));
+        assert!(release_needed(1));
+        assert!(!release_needed(2));
     }
     #[test]
     fn resolves_only_matching_toggle_targets() {

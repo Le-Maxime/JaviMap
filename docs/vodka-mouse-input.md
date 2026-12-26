@@ -20,9 +20,9 @@ I also pressed F6 with JaviMap open and saw two cursors. The opening state check
 
 On a process named `vodka.exe`, I intercept the main executable's imported `GetRawInputData`, `GetRawInputBuffer` and `GetAsyncKeyState` where present. While the panel is open and the reader has confirmed registration, I clear mouse reports and suppress mouse-button state through those imports. Keyboard reports pass through. I do not set camera transforms. On opening the panel I check the VODKA toggle byte and send an F6 press and release only when it is active. I leave it unchanged when it is already off and leave its state unchanged on closing the panel.
 
-The state check scans the executable for the F6 toggle instruction sequence and validates that both accesses reference the same writable byte. I skip the toggle if the signature is absent or ambiguous. This depends on the VODKA build and needs verification after updates. While the panel is open, I use a thread-local message hook to discard queued F6 keyboard messages for the foreground game window. I remove the hook when the panel closes or loses focus. I queue the opening release with a marker that my hook removes before dispatch. I log the release result and the state 500 ms later so I can verify whether VODKA processed it.
+The state check scans the executable for the F6 toggle instruction sequence and validates that both accesses reference the same writable byte. I skip the toggle if the signature is absent or ambiguous. This depends on the VODKA build and needs verification after updates. I log the release result and the state 500 ms later so I can verify whether VODKA processed it. I leave manual F6 messages untouched.
 
-The guard also prevents other mods from receiving those queued F6 messages for that window while the panel is open. Directly sent messages or input paths outside the window queue can bypass it. I log a warning if the guard cannot be installed. Other host processes retain the existing JaviMap mouse path.
+I removed the message guard after the latest test reported unresponsive F6. Manually enabling VODKA's cursor while JaviMap is open can show two cursors. Other host processes retain the existing JaviMap mouse path.
 
 The reader receives raw input in its own process and forwards relative movement and buttons over a local pipe. It ignores input while the game is not foreground. No network service is involved in this input path.
 
@@ -38,12 +38,12 @@ With the game closed, copy `target/release/gta6_map_pad_hold.dll` to the mod dir
 
 ## Verify and recover
 
-1. In offline Story Mode, open JaviMap with the configured toggle key. Move the cursor, click entries and scroll. Press F6 while the panel is open and check that the camera stays still and no second cursor appears. Close the panel and check that F6 works again.
+1. In offline Story Mode, open JaviMap with the configured toggle key. Move the cursor, click entries and scroll. Press F6 while the panel is open and record whether VODKA shows a second cursor or the camera moves. Close the panel and check that F6 works again.
 2. Close the panel and check normal camera movement, clicks and controller input. Repeat after Alt+Tab and with BBC and other usual mods enabled.
 3. Check the ViceHook log for `JaviMap raw reader: registration confirmed`, the installed import count and the blocked motion counters. A missing reader or failed registration leaves the raw filter inactive.
 4. If input remains broken, record the VODKA and ViceHook versions, installed import count, reader status, relevant log lines and other input mods. Close the game and restore the previous ASI and its matching files. Remove the new reader only if no other installation uses it.
 
-I tested both initial cursor states, F6 while the panel was open, normal input after closing, and the other in-game checks above. I have not verified non-ViceHook regressions. I cannot test a VODKA update because the project has shut down. The unit tests cover mouse-packet clearing and preservation of keyboard and short packets. They do not replace in-game compatibility testing.
+Earlier revisions passed some in-game checks. The current revision still needs in-game testing for F6, flicker and TrueKeys with and without the optional patch. I have not verified non-ViceHook regressions. I cannot test a VODKA update because the project has shut down. The unit tests cover mouse-packet clearing and preservation of keyboard and short packets. They do not replace in-game compatibility testing.
 
 ## Optional TrueKeys compatibility
 

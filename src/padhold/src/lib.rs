@@ -282,7 +282,6 @@ unsafe fn script_main_impl() {
     if raw_filter::is_vodka() {
         log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
     }
-    let mut guard_failed = false;
     let mut release_check: Option<std::time::Instant> = None;
     let mut filter_log_at = std::time::Instant::now();
     let mut clip_synced = false;
@@ -294,13 +293,6 @@ unsafe fn script_main_impl() {
                 log_line(Some(log), &format!("JaviMap: VODKA cursor state after release: {:?}", vodka_keys::cursor_state()));
                 release_check = None;
             }
-        }
-        if filter_count > 0 {
-            let guarded = vodka_keys::sync_guard(open, module);
-            if !guarded && !guard_failed {
-                log_line(Some(log), "JaviMap: VODKA F6 guard unavailable for foreground window");
-            }
-            guard_failed = !guarded;
         }
         if filter_count > 0 && open && filter_log_at.elapsed() >= std::time::Duration::from_secs(2) {
             let (reports, motion) = raw_filter::take_counts();
@@ -352,7 +344,6 @@ unsafe fn script_main_impl() {
 
 unsafe extern "C" fn on_unload() {
     truekeys_panel::set(false);
-    vodka_keys::stop_guard();
     OPEN.store(false, Ordering::Release);
     raw_filter::READER_READY.store(false, Ordering::Release);
     RAW_MOUSE_STARTED.store(false, Ordering::Release);
