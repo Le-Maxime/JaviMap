@@ -6,7 +6,7 @@ I could move JaviMap's cursor, but moving the mouse also rotated the camera. VOD
 
 I tested the previous PR revision in Story Mode. Repeatedly opening and closing JaviMap worked. Mouse movement, clicks, wheel scrolling and camera stability all appeared correct. I tested mouse and keyboard only. Controller input and non-VODKA hosts remain untested.
 
-I also pressed F6 with JaviMap open and saw two cursors. The opening state check worked when I enabled F6 before opening the panel. I have added a guard for F6 presses while the panel is open. I have not yet tested the guard in game.
+I also pressed F6 with JaviMap open and saw two cursors. The opening state check worked when I enabled F6 before opening the panel. The first guard blocked later F6 presses but the opening release then failed. I revised the guard to allow my own queued release. This revision still needs an in-game test.
 
 ## How I approached it
 
@@ -20,7 +20,7 @@ I also pressed F6 with JaviMap open and saw two cursors. The opening state check
 
 On a process named `vodka.exe`, I intercept the main executable's imported `GetRawInputData`, `GetRawInputBuffer` and `GetAsyncKeyState` where present. While the panel is open and the reader has confirmed registration, I clear mouse reports and suppress mouse-button state through those imports. Keyboard reports pass through. I do not set camera transforms. On opening the panel I check the VODKA toggle byte and send an F6 press and release only when it is active. I leave it unchanged when it is already off and leave its state unchanged on closing the panel.
 
-The state check scans the executable for the F6 toggle instruction sequence and validates that both accesses reference the same writable byte. I skip the toggle if the signature is absent or ambiguous. This depends on the VODKA build and needs verification after updates. While the panel is open, I use a thread-local message hook to discard queued F6 keyboard messages for the foreground game window. I remove the hook when the panel closes or loses focus. I send the opening release directly to the window so the guard does not discard it.
+The state check scans the executable for the F6 toggle instruction sequence and validates that both accesses reference the same writable byte. I skip the toggle if the signature is absent or ambiguous. This depends on the VODKA build and needs verification after updates. While the panel is open, I use a thread-local message hook to discard queued F6 keyboard messages for the foreground game window. I remove the hook when the panel closes or loses focus. I queue the opening release with a marker that my hook removes before dispatch. I log the release result and the state 500 ms later so I can verify whether VODKA processed it.
 
 The guard also prevents other mods from receiving those queued F6 messages for that window while the panel is open. Directly sent messages or input paths outside the window queue can bypass it. I log a warning if the guard cannot be installed. Other host processes retain the existing JaviMap mouse path.
 

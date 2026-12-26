@@ -279,11 +279,18 @@ unsafe fn script_main_impl() {
         log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
     }
     let mut guard_failed = false;
+    let mut release_check: Option<std::time::Instant> = None;
     let mut filter_log_at = std::time::Instant::now();
     let mut clip_synced = false;
     let mut clip_seq = 0u32;
     loop {
         let open = OPEN.load(Ordering::Relaxed);
+        if let Some(at) = release_check {
+            if at.elapsed() >= std::time::Duration::from_millis(500) {
+                log_line(Some(log), &format!("JaviMap: VODKA cursor state after release: {:?}", vodka_keys::cursor_state()));
+                release_check = None;
+            }
+        }
         if filter_count > 0 {
             let guarded = vodka_keys::sync_guard(open, module);
             if !guarded && !guard_failed {
@@ -320,8 +327,12 @@ unsafe fn script_main_impl() {
         if open != was {
             was = open;
             if open {
-                if raw_filter::is_vodka() && !vodka_keys::release_cursor() {
-                    log_line(Some(log), "JaviMap: VODKA cursor state unavailable or F6 could not be sent");
+                if raw_filter::is_vodka() {
+                    let status = vodka_keys::release_cursor();
+                    log_line(Some(log), &format!("JaviMap: VODKA cursor release: {}", status));
+                    if status == "F6 queued" {
+                        release_check = Some(std::time::Instant::now());
+                    }
                 }
                 log_line(Some(log), "gta6-map-pad-hold: panel hold ON (pad except START + mouse isolated)");
             } else {

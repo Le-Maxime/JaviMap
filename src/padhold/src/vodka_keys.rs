@@ -14,15 +14,7 @@ extern "system" {
     fn GetForegroundWindow() -> H;
     fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
     fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
-    fn SendMessageTimeoutW(
-        window: H,
-        message: u32,
-        wparam: usize,
-        lparam: isize,
-        flags: u32,
-        timeout: u32,
-        result: *mut usize,
-    ) -> isize;
+    fn PostMessageW(window: H, message: u32, wparam: usize, lparam: isize) -> i32;
     fn SetWindowsHookExW(
         kind: i32,
         callback: unsafe extern "system" fn(i32, usize, isize) -> isize,
@@ -41,6 +33,8 @@ extern "system" {
 static STATE: OnceLock<Option<usize>> = OnceLock::new();
 static HOOK: AtomicUsize = AtomicUsize::new(0);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
+// I use a reserved LPARAM bit to identify my own queued F6 release.
+const RELEASE_TAG: isize = 1 << 27;
 
 #[repr(C)]
 struct Message {
@@ -64,10 +58,14 @@ unsafe extern "system" fn get_message(code: i32, wparam: usize, lparam: isize) -
         if message.hwnd as usize == WINDOW.load(Ordering::Acquire)
             && is_f6(message.message, message.wparam)
         {
-            // I discard queued F6 messages for the game window while my panel is open.
-            message.message = 0;
-            message.wparam = 0;
-            message.lparam = 0;
+            if message.lparam & RELEASE_TAG != 0 {
+                message.lparam &= !RELEASE_TAG;
+            } else {
+                // I discard other queued F6 messages for this window while my panel is open.
+                message.message = 0;
+                message.wparam = 0;
+                message.lparam = 0;
+            }
         }
     }
     CallNextHookEx(null_mut(), code, wparam, lparam)
@@ -183,33 +181,47 @@ unsafe fn find_state() -> Option<usize> {
     found
 }
 
-pub unsafe fn release_cursor() -> bool {
+pub unsafe fn release_cursor() -> &'static str {
     let Some(state) = *STATE.get_or_init(|| find_state()) else {
-        return false;
+        return "state signature unavailable";
     };
     // I only send F6 when VODKA's toggle byte says its cursor is active.
     match (*(state as *const AtomicU8)).load(Ordering::Acquire) {
-        0 => return true,
+        0 => return "already off",
         1 => {}
-        _ => return false,
+        _ => return "invalid state",
     }
     let window = GetForegroundWindow();
     let mut pid = 0;
     let thread = GetWindowThreadProcessId(window, &mut pid);
     if window == null_mut() || thread == 0 || pid != GetCurrentProcessId() {
-        return false;
+        return "game window unavailable";
     }
     let scan = MapVirtualKeyW(0x75, 0) as isize;
     if scan == 0 {
-        return false;
+        return "F6 scan code unavailable";
     }
-    let down = 1 | (scan << 16);
+    let tag =
+        if WINDOW.load(Ordering::Acquire) == window as usize && HOOK.load(Ordering::Acquire) != 0 {
+            RELEASE_TAG
+        } else {
+            0
+        };
+    let down = 1 | (scan << 16) | tag;
     let up = down | (1isize << 30) | (1isize << 31);
-    // I send directly to the window so my queued-message guard cannot discard this release.
-    let mut result = 0;
-    let pressed = SendMessageTimeoutW(window, 0x100, 0x75, down, 2, 50, &mut result) != 0;
-    let released = SendMessageTimeoutW(window, 0x101, 0x75, up, 2, 50, &mut result) != 0;
-    pressed && released
+    // I queue the release so VODKA's message loop sees it normally.
+    let pressed = PostMessageW(window, 0x100, 0x75, down) != 0;
+    let released = PostMessageW(window, 0x101, 0x75, up) != 0;
+    if pressed && released {
+        "F6 queued"
+    } else {
+        "F6 queue failed"
+    }
+}
+
+pub fn cursor_state() -> Option<u8> {
+    let state = (*STATE.get()?)?;
+    Some(unsafe { (*(state as *const AtomicU8)).load(Ordering::Acquire) })
 }
 
 #[cfg(test)]
