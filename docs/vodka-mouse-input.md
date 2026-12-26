@@ -20,9 +20,9 @@ I also pressed F6 with JaviMap open and saw two cursors. The opening state check
 
 On a process named `vodka.exe`, I intercept the main executable's imported `GetRawInputData`, `GetRawInputBuffer` and `GetAsyncKeyState` where present. While the panel is open and the reader has confirmed registration, I clear mouse reports and suppress mouse-button state through those imports. Keyboard reports pass through. I do not set camera transforms. On opening the panel I check the VODKA toggle byte and send an F6 press and release only when it is active. I leave it unchanged when it is already off and leave its state unchanged on closing the panel.
 
-The state check scans the executable for the F6 toggle instruction sequence and validates that both accesses reference the same writable byte. I skip the toggle if the signature is absent or ambiguous. This depends on the VODKA build and needs verification after updates. I log the release result and the state 500 ms later so I can verify whether VODKA processed it. I leave manual F6 messages untouched.
+The state check scans the executable for the F6 toggle instruction sequence and validates that both accesses reference the same writable byte. I skip the toggle if the signature is absent or ambiguous. This depends on the VODKA build and needs verification after updates. I log the release result and the state 500 ms later so I can verify whether VODKA processed it. While the panel is open, I guard queued F6 messages for the game window and allow my marked opening release through.
 
-I removed the message guard after the latest test reported unresponsive F6. Manually enabling VODKA's cursor while JaviMap is open can show two cursors. Other host processes retain the existing JaviMap mouse path.
+I restored the message guard for the open panel because JaviMap owns the cursor then. Closing the panel removes the guard and leaves F6 available. Other input paths may bypass the message guard. Other host processes retain the existing JaviMap mouse path.
 
 The reader receives raw input in its own process and forwards relative movement and buttons over a local pipe. It ignores input while the game is not foreground. No network service is involved in this input path.
 
@@ -53,7 +53,7 @@ Stock TrueKeys does not read this event. To enable cooperation with the supplied
 
 From a separate copy of the TrueKeys source, run `git apply --check <path-to-patch>`, then `git apply <path-to-patch>`. Build with `cargo build --release -p truekeys-runtime --features standin --locked`. With the game closed, back up the installed TrueKeys stand-in and replace it with the resulting `truekeys_runtime.dll` using the installed stand-in's filename. Keep the game's original FidelityFX DLL backup intact.
 
-The patched runtime checks the event once per input tick. While it is set, I clear TrueKeys' published input and skip its normal input step and camera additions. When the event is reset, normal processing resumes. The event name includes the process ID. A stock runtime or missing JaviMap event leaves TrueKeys on its normal path.
+The patched runtime checks the event once per input tick. I also suspend TrueKeys cursor management in its window procedure and request release of its own clip and visibility state on the window thread. While it is set, I clear TrueKeys' published input and skip its normal input step and camera additions. When the event is reset, normal processing resumes. The event name includes the process ID. A stock runtime or missing JaviMap event leaves TrueKeys on its normal path.
 
 I have verified the builds and the event's set/reset behavior in tests. I still need to test the two patched mods together in game, including opening and closing the map, camera stability, cursor navigation and resuming normal controls. I also recommend testing JaviMap with no TrueKeys installed.
 
@@ -61,6 +61,10 @@ I have verified the builds and the event's set/reset behavior in tests. I still 
 
 My latest test found F6 unresponsive even with the panel closed. The previous build logged the VODKA cursor state as off on panel opening. I have not established why VODKA ignored F6.
 
-I added passive diagnostics that sample F6 while the host has the foreground window and log changes in the detected cursor state. I do not send extra key presses or intercept F6 for this diagnostic. A short press can fall between samples, and other input hooks may affect the observed state.
+I added passive diagnostics that sample F6 while the host has the foreground window and log changes in the detected cursor state. The diagnostic itself does not send or intercept F6. The open-panel guard handles queued F6 separately. A short press can fall between samples, and other input hooks may affect the observed state.
 
 After restarting VODKA, I will press and briefly hold F6 with the panel closed, release it, and repeat with the panel open. I will compare the `JaviMap F6 diagnostic` entries with the visible cursor behavior. I still need to verify flicker and test with TrueKeys absent.
+
+### Cursor ownership follow-up
+
+I found that pausing the TrueKeys input tick left its window procedure enforcing cursor clipping. I updated the optional patch to yield that management while JaviMap is open and resume it when the panel closes. I need an in-game test of both cursor owners, repeated toggles and flicker.

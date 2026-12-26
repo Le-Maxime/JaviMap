@@ -44,4 +44,4 @@ Paste to any AI agent that can operate files on your PC:
 
 I keep `javimap-raw-reader.exe` beside `gta6-map-pad-hold.asi` in the mods directory. I build both from `src/padhold` with `cargo build --release --locked`.
 
-I check VODKA's cursor state when the panel opens and release it if active. I leave manual F6 presses available. See [my VODKA input notes](docs/vodka-mouse-input.md) for compatibility limits, testing, recovery and the optional TrueKeys patch.
+I check VODKA's cursor state when the panel opens and release it if active. I guard queued F6 messages while the panel is open and restore normal F6 access when it closes. See [my VODKA input notes](docs/vodka-mouse-input.md) for compatibility limits, testing, recovery and the optional TrueKeys patch.
