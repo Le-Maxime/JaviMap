@@ -44,3 +44,15 @@ With the game closed, copy `target/release/gta6_map_pad_hold.dll` to the mod dir
 4. If input remains broken, record the VODKA and ViceHook versions, installed import count, reader status, relevant log lines and other input mods. Close the game and restore the previous ASI and its matching files. Remove the new reader only if no other installation uses it.
 
 I tested both initial cursor states, F6 while the panel was open, normal input after closing, and the other in-game checks above. I have not verified non-ViceHook regressions. I cannot test a VODKA update because the project has shut down. The unit tests cover mouse-packet clearing and preservation of keyboard and short packets. They do not replace in-game compatibility testing.
+
+## Optional TrueKeys compatibility
+
+I use a process-local event to tell a cooperating TrueKeys runtime when JaviMap owns input under VODKA. JaviMap creates the event without loading or requiring TrueKeys. If event creation fails, JaviMap continues normally. Other hosts keep the existing behavior.
+
+Stock TrueKeys does not read this event. To enable cooperation with the supplied TrueKeys 0.6.2 source, I included [the optional patch](../compat/truekeys-0.6.2-javimap.patch). The patch is for the supplied source revision and retains the upstream GPL-3.0 license. I recommend reviewing it before applying it to another revision.
+
+From a separate copy of the TrueKeys source, run `git apply --check <path-to-patch>`, then `git apply <path-to-patch>`. Build with `cargo build --release -p truekeys-runtime --features standin --locked`. With the game closed, back up the installed TrueKeys stand-in and replace it with the resulting `truekeys_runtime.dll` using the installed stand-in's filename. Keep the game's original FidelityFX DLL backup intact.
+
+The patched runtime checks the event once per input tick. While it is set, I clear TrueKeys' published input and skip its normal input step and camera additions. When the event is reset, normal processing resumes. The event name includes the process ID. A stock runtime or missing JaviMap event leaves TrueKeys on its normal path.
+
+I have verified the builds and the event's set/reset behavior in tests. I still need to test the two patched mods together in game, including opening and closing the map, camera stability, cursor navigation and resuming normal controls. I also recommend testing JaviMap with no TrueKeys installed.

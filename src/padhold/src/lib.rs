@@ -74,6 +74,7 @@ mod raw_mouse;
 mod raw_filter;
 mod raw_relay;
 mod vodka_keys;
+mod truekeys_panel;
 
 const EVENT_NAME: &[u8] = b"gta6map:panel\0";
 const OWNER_NAME: &[u8] = b"gta6-map-panel\0";
@@ -274,6 +275,9 @@ unsafe fn script_main_impl() {
         }
     }
     let mut was = false;
+    if raw_filter::is_vodka() && !truekeys_panel::initialize() {
+        log_line(Some(log), "JaviMap: optional TrueKeys panel event unavailable");
+    }
     let filter_count = if raw_filter::is_vodka() { raw_filter::install() } else { 0 };
     if raw_filter::is_vodka() {
         log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
@@ -325,6 +329,9 @@ unsafe fn script_main_impl() {
             clip_synced = false;
         }
         if open != was {
+            if raw_filter::is_vodka() {
+                truekeys_panel::set(open);
+            }
             was = open;
             if open {
                 if raw_filter::is_vodka() {
@@ -344,6 +351,7 @@ unsafe fn script_main_impl() {
 }
 
 unsafe extern "C" fn on_unload() {
+    truekeys_panel::set(false);
     vodka_keys::stop_guard();
     OPEN.store(false, Ordering::Release);
     raw_filter::READER_READY.store(false, Ordering::Release);

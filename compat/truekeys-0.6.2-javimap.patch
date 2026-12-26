@@ -1,0 +1,109 @@
+diff --git a/crates/controls/src/camera.rs b/crates/controls/src/camera.rs
+index b051299..34c10ce 100644
+--- a/crates/controls/src/camera.rs
++++ b/crates/controls/src/camera.rs
+@@ -535,6 +535,9 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
+     let to = if bypass != 0 && BYPASS_ON.load(Ordering::Relaxed) { bypass } else { base + LOOK_PULL as usize };
+     let orig: unsafe extern "system" fn(usize, usize) -> u64 = core::mem::transmute(to);
+     let r = orig(block, flag);
++    if crate::javimap::active() {
++        return r;
++    }
+     if block < 0x10000 || block & 3 != 0 {
+         return r;
+     }
+diff --git a/crates/controls/src/javimap.rs b/crates/controls/src/javimap.rs
+new file mode 100644
+index 0000000..147ad8c
+--- /dev/null
++++ b/crates/controls/src/javimap.rs
+@@ -0,0 +1,52 @@
++//! Optional JaviMap cooperation. No event means normal TrueKeys behavior.
++use core::sync::atomic::{AtomicBool, Ordering};
++
++static ACTIVE: AtomicBool = AtomicBool::new(false);
++
++pub fn active() -> bool {
++    ACTIVE.load(Ordering::Acquire)
++}
++
++#[cfg(not(test))]
++pub fn update() -> bool {
++    use core::sync::atomic::{AtomicU64, AtomicUsize};
++    use crate::host;
++    static HANDLE: AtomicUsize = AtomicUsize::new(0);
++    static WAIT: AtomicUsize = AtomicUsize::new(0);
++    static RETRY: AtomicU64 = AtomicU64::new(0);
++    if host::native::on() {
++        return false;
++    }
++    unsafe {
++        let mut handle = HANDLE.load(Ordering::Acquire);
++        if handle == 0 {
++            let now = host::sys::now_ms();
++            if now < RETRY.load(Ordering::Relaxed) {
++                return false;
++            }
++            RETRY.store(now.saturating_add(250), Ordering::Relaxed);
++            let kernel = host::win::module("kernel32.dll");
++            if kernel == 0 { return false; }
++            let open = host::win::exported(kernel, "OpenEventW");
++            let pid = host::win::exported(kernel, "GetCurrentProcessId");
++            let wait = host::win::exported(kernel, "WaitForSingleObject");
++            if open == 0 || pid == 0 || wait == 0 { return false; }
++            let pid: extern "system" fn() -> u32 = core::mem::transmute(pid);
++            let open: extern "system" fn(u32, i32, *const u16) -> usize = core::mem::transmute(open);
++            let name: alloc::vec::Vec<u16> = alloc::format!(r"Local\JaviMap.PanelOpen.v1.{}", pid())
++                .encode_utf16().chain(Some(0)).collect();
++            handle = open(0x00100000, 0, name.as_ptr());
++            if handle == 0 { return false; }
++            WAIT.store(wait, Ordering::Release);
++            HANDLE.store(handle, Ordering::Release);
++            // The process owns this synchronization handle until exit.
++        }
++        let wait: extern "system" fn(usize, u32) -> u32 = core::mem::transmute(WAIT.load(Ordering::Acquire));
++        let active = wait(handle, 0) == 0;
++        ACTIVE.store(active, Ordering::Release);
++        active
++    }
++}
++
++#[cfg(test)]
++pub fn update() -> bool { false }
+diff --git a/crates/controls/src/lib.rs b/crates/controls/src/lib.rs
+index 710ecf3..a52b1cb 100644
+--- a/crates/controls/src/lib.rs
++++ b/crates/controls/src/lib.rs
+@@ -19,6 +19,7 @@ extern crate alloc;
+ extern crate truekeys_host as host;
+ 
+ mod camera;
++mod javimap;
+ #[cfg_attr(test, allow(dead_code))]
+ mod config;
+ #[cfg(not(test))]
+@@ -1823,6 +1824,24 @@ mod game {
+         }
+         let now = sys::now_ms();
+ 
++        // JaviMap owns input while its optional process-local event is signaled.
++        if crate::javimap::update() {
++            camera::NATIVE_ON.store(false, Ordering::Release);
++            let _ = camera::take();
++            hooks::publish(&[]);
++            hooks::set_pad(0, 0.0, 0.0, None);
++            hooks::set_right_stick(None);
++            hooks::set_suppress(0);
++            hooks::set_take_keys(false);
++            hooks::set_drop_host_pad(false);
++            k.down.clear();
++            k.toggled.clear();
++            k.wheel_queue = 0;
++            k.wheel_until = [0; 2];
++            let _ = WHEEL.swap(0, Ordering::Relaxed);
++            return;
++        }
++
+         // Keys. The game's keyboard table has the keyboard (only while the game has focus);
+         // mouse buttons come from Windows while the game's window is in front.
+         if host::native::on() {
