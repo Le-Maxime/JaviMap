@@ -9,6 +9,7 @@ type H = *mut c_void;
 #[link(name = "user32")]
 extern "system" {
     fn GetForegroundWindow() -> H;
+    fn GetAsyncKeyState(key: i32) -> i16;
     fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
     fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
     fn PostMessageW(window: H, message: u32, wparam: usize, lparam: isize) -> i32;
@@ -133,8 +134,20 @@ pub unsafe fn release_cursor() -> &'static str {
 }
 
 pub fn cursor_state() -> Option<u8> {
-    let state = (*STATE.get()?)?;
+    let state = (*STATE.get_or_init(|| unsafe { find_state() }))?;
     Some(unsafe { (*(state as *const AtomicU8)).load(Ordering::Acquire) })
+}
+
+// I observe only F6 while this process owns the foreground window.
+pub fn f6_down() -> Option<bool> {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() { return None; }
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid != GetCurrentProcessId() { return None; }
+        Some(GetAsyncKeyState(0x75) < 0)
+    }
 }
 
 #[cfg(test)]

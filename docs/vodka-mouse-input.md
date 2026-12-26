@@ -56,3 +56,11 @@ From a separate copy of the TrueKeys source, run `git apply --check <path-to-pat
 The patched runtime checks the event once per input tick. While it is set, I clear TrueKeys' published input and skip its normal input step and camera additions. When the event is reset, normal processing resumes. The event name includes the process ID. A stock runtime or missing JaviMap event leaves TrueKeys on its normal path.
 
 I have verified the builds and the event's set/reset behavior in tests. I still need to test the two patched mods together in game, including opening and closing the map, camera stability, cursor navigation and resuming normal controls. I also recommend testing JaviMap with no TrueKeys installed.
+
+### Current F6 investigation
+
+My latest test found F6 unresponsive even with the panel closed. The previous build logged the VODKA cursor state as off on panel opening. I have not established why VODKA ignored F6.
+
+I added passive diagnostics that sample F6 while the host has the foreground window and log changes in the detected cursor state. I do not send extra key presses or intercept F6 for this diagnostic. A short press can fall between samples, and other input hooks may affect the observed state.
+
+After restarting VODKA, I will press and briefly hold F6 with the panel closed, release it, and repeat with the panel open. I will compare the `JaviMap F6 diagnostic` entries with the visible cursor behavior. I still need to verify flicker and test with TrueKeys absent.

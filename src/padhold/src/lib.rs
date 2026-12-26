@@ -282,12 +282,23 @@ unsafe fn script_main_impl() {
     if raw_filter::is_vodka() {
         log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
     }
+    let mut last_f6 = None;
+    let mut last_cursor_state = None;
     let mut release_check: Option<std::time::Instant> = None;
     let mut filter_log_at = std::time::Instant::now();
     let mut clip_synced = false;
     let mut clip_seq = 0u32;
     loop {
         let open = OPEN.load(Ordering::Relaxed);
+        if raw_filter::is_vodka() {
+            let f6 = vodka_keys::f6_down();
+            let state = vodka_keys::cursor_state();
+            if f6 != last_f6 || state != last_cursor_state {
+                log_line(Some(log), &format!("JaviMap F6 diagnostic: down={:?} cursor={:?} panel={}", f6, state, open));
+                last_f6 = f6;
+                last_cursor_state = state;
+            }
+        }
         if let Some(at) = release_check {
             if at.elapsed() >= std::time::Duration::from_millis(500) {
                 log_line(Some(log), &format!("JaviMap: VODKA cursor state after release: {:?}", vodka_keys::cursor_state()));
