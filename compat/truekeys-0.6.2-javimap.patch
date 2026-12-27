@@ -88,7 +88,7 @@ index f510034..414fa51 100644
          }
 diff --git a/crates/controls/src/javimap.rs b/crates/controls/src/javimap.rs
 new file mode 100644
-index 0000000..151cc43
+index 0000000..63f9495
 --- /dev/null
 +++ b/crates/controls/src/javimap.rs
 @@ -0,0 +1,76 @@
@@ -127,7 +127,7 @@ index 0000000..151cc43
 +            if open == 0 || pid == 0 || wait == 0 { return false; }
 +            let pid: extern "system" fn() -> u32 = core::mem::transmute(pid);
 +            let open: extern "system" fn(u32, i32, *const u16) -> usize = core::mem::transmute(open);
-+            let name: alloc::vec::Vec<u16> = alloc::format!(r"Local\JaviMap.PanelOpen.v1.{}", pid())
++            let name: alloc::vec::Vec<u16> = alloc::format!(r"Local\JaviMap.InputOwned.v2.{}", pid())
 +                .encode_utf16().chain(Some(0)).collect();
 +            handle = open(0x00100000, 0, name.as_ptr());
 +            if handle == 0 { return false; }

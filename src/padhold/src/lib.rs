@@ -300,8 +300,11 @@ unsafe fn script_main_impl() {
     loop {
         let open = OPEN.load(Ordering::Relaxed);
         if input_host::current().is_vodka() {
+            let cursor = vodka_keys::cursor_state();
+            // TrueKeys must yield while either cursor owns mouse input.
+            truekeys_panel::set(open || cursor == Some(1));
             let f6 = vodka_keys::f6_down();
-            let state = vodka_keys::cursor_state();
+            let state = cursor;
             if f6 != last_f6 || state != last_cursor_state {
                 log_line(Some(log), &format!("JaviMap F6 diagnostic: down={:?} cursor={:?} panel={}", f6, state, open));
                 last_f6 = f6;
@@ -348,9 +351,6 @@ unsafe fn script_main_impl() {
             clip_synced = false;
         }
         if open != was {
-            if input_host::current().is_vodka() {
-                truekeys_panel::set(open);
-            }
             was = open;
             if open {
                 if input_host::current().is_vodka() {

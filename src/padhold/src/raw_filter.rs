@@ -22,9 +22,17 @@ extern "system" {
 }
 // I use the x64 RAWINPUTHEADER layout, followed by RAWMOUSE.
 unsafe fn scrub(p: *mut u8, size: usize) {
-    if size < 48 || ptr::read_unaligned(p as *const u32) != 0 {
+    if size < 24 { return; }
+    let kind = ptr::read_unaligned(p as *const u32);
+    // RAWKEYBOARD.VKey is at offset 30. Mark F6 as overrun only while
+    // the panel owns input, leaving all other keyboard reports intact.
+    if kind == 1 && size >= 40 {
+        if ptr::read_unaligned(p.add(30) as *const u16) == 0x75 {
+            ptr::write_unaligned(p.add(30) as *mut u16, 0xff);
+        }
         return;
     }
+    if size < 48 || kind != 0 { return; }
     let motion = ptr::read_unaligned(p.add(36) as *const i32) != 0
         || ptr::read_unaligned(p.add(40) as *const i32) != 0;
     REPORTS.fetch_add(1, Ordering::Relaxed);
@@ -47,7 +55,7 @@ unsafe extern "system" fn data_hook(
         && header == 24
         && !data.is_null()
         && result != u32::MAX
-        && result >= 48
+        && result >= 24
     {
         scrub(data as *mut u8, result as usize);
     }
@@ -76,7 +84,9 @@ unsafe extern "system" fn buffer_hook(data: *mut c_void, size: *mut u32, header:
 }
 unsafe extern "system" fn key_hook(key: i32) -> i16 {
     let next: Key = std::mem::transmute(KEY.load(Ordering::Acquire));
-    if blocking() && matches!(key, 1 | 2 | 4 | 5 | 6) {
+    if (crate::OPEN.load(Ordering::Acquire) && key == 0x75)
+        || (blocking() && matches!(key, 1 | 2 | 4 | 5 | 6))
+    {
         0
     } else {
         next(key)
@@ -232,6 +242,17 @@ mod tests {
         unsafe { scrub(packet.as_mut_ptr(), packet.len()) };
         assert_eq!(&packet[4..8], &48u32.to_le_bytes());
         assert!(packet[28..44].iter().all(|&b| b == 0));
+    }
+    #[test]
+    fn suppresses_only_f6_raw_keyboard_reports() {
+        let mut packet = [0u8; 40];
+        packet[..4].copy_from_slice(&1u32.to_le_bytes());
+        packet[30..32].copy_from_slice(&0x75u16.to_le_bytes());
+        unsafe { scrub(packet.as_mut_ptr(), packet.len()) };
+        assert_eq!(u16::from_le_bytes(packet[30..32].try_into().unwrap()), 0xff);
+        packet[30..32].copy_from_slice(&0x74u16.to_le_bytes());
+        unsafe { scrub(packet.as_mut_ptr(), packet.len()) };
+        assert_eq!(u16::from_le_bytes(packet[30..32].try_into().unwrap()), 0x74);
     }
     #[test]
     fn leaves_keyboard_and_short_packets_untouched() {

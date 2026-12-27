@@ -5,6 +5,7 @@ use std::{
 };
 
 static EVENT: AtomicUsize = AtomicUsize::new(0);
+static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -20,7 +21,7 @@ pub fn initialize() -> bool {
         return true;
     }
     unsafe {
-        let name: Vec<u16> = format!(r"Local\JaviMap.PanelOpen.v1.{}", GetCurrentProcessId())
+        let name: Vec<u16> = format!(r"Local\JaviMap.InputOwned.v2.{}", GetCurrentProcessId())
             .encode_utf16()
             .chain(Some(0))
             .collect();
@@ -35,7 +36,7 @@ pub fn initialize() -> bool {
 
 pub fn set(open: bool) {
     let handle = EVENT.load(Ordering::Acquire) as *mut c_void;
-    if !handle.is_null() {
+    if !handle.is_null() && SIGNALLED.swap(open, Ordering::AcqRel) != open {
         unsafe {
             if open {
                 SetEvent(handle);
@@ -61,7 +62,7 @@ mod tests {
     fn event_tracks_panel_without_a_truekeys_process() {
         assert!(initialize());
         unsafe {
-            let name: Vec<u16> = format!(r"Local\JaviMap.PanelOpen.v1.{}", GetCurrentProcessId())
+            let name: Vec<u16> = format!(r"Local\JaviMap.InputOwned.v2.{}", GetCurrentProcessId())
                 .encode_utf16()
                 .chain(Some(0))
                 .collect();

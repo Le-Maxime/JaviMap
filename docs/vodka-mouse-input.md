@@ -84,3 +84,11 @@ I tested the ownership claim and release in a unit test. I still need in-game ve
 My latest log showed one JaviMap input owner and a skipped duplicate. F6 still changed the detected VODKA state with the panel closed. The previous TrueKeys patch resumed its cursor watchdog on panel close, which could hide or pin VODKA's cursor.
 
 I updated the optional TrueKeys patch to yield cursor management for the whole VODKA session. TrueKeys input resumes when JaviMap closes. On other hosts, cursor management follows the existing behavior unless JaviMap is open. I still need to verify visible cursor behavior in game.
+
+### Shared cursor ownership
+
+My latest test showed F6 visible again, with camera movement, and F6 could also activate VODKA's cursor while JaviMap was open. I extended the optional TrueKeys signal to cover both the open JaviMap panel and active VODKA cursor mode. The new event is `JaviMap.InputOwned.v2` with the process ID appended. TrueKeys pauses its input and camera additions while either owns the mouse.
+
+I also filter F6 from the supported VODKA asynchronous key and raw keyboard paths while JaviMap is open. The queued opening release still uses its marked window message. Other input paths can bypass these hooks. I require the matching JaviMap and TrueKeys builds for the new signal. Without TrueKeys, JaviMap continues on its existing path.
+
+I tested packet filtering and rebuilt both projects. I still need to verify camera stability and cursor ownership in game with both cursor modes.
