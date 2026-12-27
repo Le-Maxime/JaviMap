@@ -184,6 +184,33 @@ unsafe fn find_state() -> Option<usize> {
     found
 }
 
+// Bound attempts while the detected state remains on. A fresh off state or
+// panel close resets the budget, so a later deliberate toggle can be released.
+#[derive(Default)]
+pub struct CursorEnforcement {
+    attempts: u8,
+    last: Option<std::time::Instant>,
+}
+
+impl CursorEnforcement {
+    pub fn should_release(&mut self, open: bool, state: Option<u8>, now: std::time::Instant) -> bool {
+        if !open || state == Some(0) {
+            self.attempts = 0;
+            self.last = None;
+            return false;
+        }
+        if state != Some(1) || self.attempts >= 3 {
+            return false;
+        }
+        if self.last.is_some_and(|at| now.duration_since(at) < std::time::Duration::from_millis(750)) {
+            return false;
+        }
+        self.attempts += 1;
+        self.last = Some(now);
+        true
+    }
+}
+
 pub unsafe fn release_cursor() -> &'static str {
     let Some(state) = *STATE.get_or_init(|| find_state()) else {
         return "state signature unavailable";
@@ -253,6 +280,20 @@ mod tests {
         code[30..34].copy_from_slice(&66i32.to_le_bytes());
         code[34..39].copy_from_slice(&[0x75, 0xf1, 0x84, 0xc0, 0x0f]);
         code
+    }
+    #[test]
+    fn enforcement_is_bounded_and_resets() {
+        let mut guard = CursorEnforcement::default();
+        let now = std::time::Instant::now();
+        assert!(!guard.should_release(false, Some(1), now));
+        assert!(guard.should_release(true, Some(1), now));
+        assert!(!guard.should_release(true, Some(1), now));
+        for ms in [750, 1500] {
+            assert!(guard.should_release(true, Some(1), now + std::time::Duration::from_millis(ms)));
+        }
+        assert!(!guard.should_release(true, Some(1), now + std::time::Duration::from_secs(3)));
+        assert!(!guard.should_release(true, Some(0), now + std::time::Duration::from_secs(3)));
+        assert!(guard.should_release(true, Some(1), now + std::time::Duration::from_secs(3)));
     }
     #[test]
     fn only_enabled_cursor_needs_release() {

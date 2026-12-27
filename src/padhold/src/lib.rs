@@ -294,6 +294,7 @@ unsafe fn script_main_impl() {
     let mut last_f6 = None;
     let mut last_cursor_state = None;
     let mut release_check: Option<std::time::Instant> = None;
+    let mut cursor_enforcement = vodka_keys::CursorEnforcement::default();
     let mut filter_log_at = std::time::Instant::now();
     let mut clip_synced = false;
     let mut clip_seq = 0u32;
@@ -301,6 +302,13 @@ unsafe fn script_main_impl() {
         let open = OPEN.load(Ordering::Relaxed);
         if input_host::current().is_vodka() {
             let cursor = vodka_keys::cursor_state();
+            if cursor_enforcement.should_release(open, cursor, std::time::Instant::now()) {
+                let status = vodka_keys::release_cursor();
+                log_line(Some(log), &format!("JaviMap: VODKA cursor enforcement: {}", status));
+                if status == "F6 queued" {
+                    release_check = Some(std::time::Instant::now());
+                }
+            }
             // TrueKeys must yield while either cursor owns mouse input.
             truekeys_panel::set(open || cursor == Some(1));
             let f6 = vodka_keys::f6_down();
@@ -353,13 +361,6 @@ unsafe fn script_main_impl() {
         if open != was {
             was = open;
             if open {
-                if input_host::current().is_vodka() {
-                    let status = vodka_keys::release_cursor();
-                    log_line(Some(log), &format!("JaviMap: VODKA cursor release: {}", status));
-                    if status == "F6 queued" {
-                        release_check = Some(std::time::Instant::now());
-                    }
-                }
                 log_line(Some(log), "gta6-map-pad-hold: panel hold ON (pad except START + mouse isolated)");
             } else {
                 log_line(Some(log), "gta6-map-pad-hold: panel hold OFF");
