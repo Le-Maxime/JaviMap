@@ -115,3 +115,9 @@ The standard build command is `cargo build --release --locked` in `src/padhold`.
 ### Preserve normal TrueKeys actions
 
 The earlier patch returned early from the entire TrueKeys input tick while the ownership event was set. This could suppress normal interactions. I removed that early return and restrict suppression to camera additions and cursor management. I still need in-game regression testing of normal controls.
+
+### TrueKeys with VODKA input disabled
+
+TrueKeys' `vodka = on` option intentionally changes VODKA's effective `Enabled` setting to 0 and requests a restart. VODKA's F6 cursor mode is then unavailable. I check the bindings file supplied through `LARP_MNK_BINDINGS` and skip VODKA-specific F6 interception and releases when it explicitly disables input. If the file cannot be read, the existing VODKA behavior remains the fallback.
+
+The optional TrueKeys patch still coordinates camera ownership with JaviMap. Stock TrueKeys does not receive this signal. Updating TrueKeys can replace the patched DLL, so I must reapply and rebuild the patch after an update. Normal TrueKeys actions remain enabled. I have not verified this combination in game.

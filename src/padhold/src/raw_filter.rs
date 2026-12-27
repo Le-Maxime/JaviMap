@@ -27,7 +27,7 @@ unsafe fn scrub(p: *mut u8, size: usize) {
     // RAWKEYBOARD.VKey is at offset 30. Mark F6 as overrun only while
     // the panel owns input, leaving all other keyboard reports intact.
     if kind == 1 && size >= 40 {
-        if ptr::read_unaligned(p.add(30) as *const u16) == 0x75 {
+        if ptr::read_unaligned(p.add(30) as *const u16) == 0x75 && (cfg!(test) || crate::input_host::vodka_cursor_enabled()) {
             ptr::write_unaligned(p.add(30) as *mut u16, 0xff);
         }
         return;
@@ -84,7 +84,7 @@ unsafe extern "system" fn buffer_hook(data: *mut c_void, size: *mut u32, header:
 }
 unsafe extern "system" fn key_hook(key: i32) -> i16 {
     let next: Key = std::mem::transmute(KEY.load(Ordering::Acquire));
-    if (crate::OPEN.load(Ordering::Acquire) && key == 0x75)
+    if (crate::OPEN.load(Ordering::Acquire) && key == 0x75 && crate::input_host::vodka_cursor_enabled())
         || (blocking() && matches!(key, 1 | 2 | 4 | 5 | 6))
     {
         0

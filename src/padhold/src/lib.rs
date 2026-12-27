@@ -303,7 +303,7 @@ unsafe fn script_main_impl() {
         let open = OPEN.load(Ordering::Relaxed);
         if input_host::current().is_vodka() {
             let cursor = vodka_keys::cursor_state();
-            if cursor_enforcement.should_release(open, cursor, std::time::Instant::now()) {
+            if input_host::vodka_cursor_enabled() && cursor_enforcement.should_release(open, cursor, std::time::Instant::now()) {
                 let status = vodka_keys::release_cursor();
                 log_line(Some(log), &format!("JaviMap: VODKA cursor enforcement: {}", status));
                 if status == "F6 queued" {
@@ -311,7 +311,7 @@ unsafe fn script_main_impl() {
                 }
             }
             // TrueKeys must yield while either cursor owns mouse input.
-            truekeys_panel::set(open || cursor == Some(1));
+            truekeys_panel::set(open || (input_host::vodka_cursor_enabled() && cursor == Some(1)));
             if F6_DIAGNOSTICS {
                 let f6 = vodka_keys::f6_down();
                 let state = cursor;
@@ -328,7 +328,7 @@ unsafe fn script_main_impl() {
                 release_check = None;
             }
         }
-        if filter_count > 0 {
+        if filter_count > 0 && input_host::vodka_cursor_enabled() {
             let guarded = vodka_keys::sync_guard(open, module);
             if !guarded && !guard_failed {
                 log_line(Some(log), "JaviMap: VODKA F6 guard unavailable for foreground window");
