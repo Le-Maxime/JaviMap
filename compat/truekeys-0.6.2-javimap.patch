@@ -169,7 +169,7 @@ index 0000000..63f9495
 +#[cfg(test)]
 +pub fn vodka_host() -> bool { false }
 diff --git a/crates/controls/src/lib.rs b/crates/controls/src/lib.rs
-index 710ecf3..520c313 100644
+index 710ecf3..f9ea243 100644
 --- a/crates/controls/src/lib.rs
 +++ b/crates/controls/src/lib.rs
 @@ -19,6 +19,7 @@ extern crate alloc;
@@ -180,30 +180,28 @@ index 710ecf3..520c313 100644
  #[cfg_attr(test, allow(dead_code))]
  mod config;
  #[cfg(not(test))]
-@@ -1823,6 +1824,26 @@ mod game {
+@@ -1823,6 +1824,15 @@ mod game {
          }
          let now = sys::now_ms();
  
-+        // JaviMap owns input while its optional process-local event is signaled.
-+        let javimap_open = crate::javimap::update();
-+        crate::confine::suspend(host::os::focused_window(), javimap_open || crate::javimap::vodka_host());
-+        if javimap_open {
++        // Cursor ownership only controls camera additions and Windows cursor
++        // management. Keep normal key, button and action processing running.
++        let cursor_owned = crate::javimap::update();
++        crate::confine::suspend(host::os::focused_window(), cursor_owned || crate::javimap::vodka_host());
++        if cursor_owned {
 +            camera::NATIVE_ON.store(false, Ordering::Release);
 +            let _ = camera::take();
-+            hooks::publish(&[]);
-+            hooks::set_pad(0, 0.0, 0.0, None);
-+            hooks::set_right_stick(None);
-+            hooks::set_suppress(0);
-+            hooks::set_take_keys(false);
-+            hooks::set_drop_host_pad(false);
-+            k.down.clear();
-+            k.toggled.clear();
-+            k.wheel_queue = 0;
-+            k.wheel_until = [0; 2];
-+            let _ = WHEEL.swap(0, Ordering::Relaxed);
-+            return;
 +        }
 +
          // Keys. The game's keyboard table has the keyboard (only while the game has focus);
          // mouse buttons come from Windows while the game's window is in front.
          if host::native::on() {
+@@ -2802,7 +2812,7 @@ mod game {
+         let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
+         let live = focus.is_some() && state != "menu" && !phone_here && !pad_mode;
+         let play_cursor = focus.is_some() && state != "menu";
+-        let menu_blocks_look = k.picker_open || shop_accept;
++        let menu_blocks_look = cursor_owned || k.picker_open || shop_accept;
+         let native = k.cfg.mouse.camera == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
+         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
+         // With a controller the right stick looks as the game has it: coasting, the vehicle

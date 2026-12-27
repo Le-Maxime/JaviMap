@@ -53,7 +53,7 @@ Stock TrueKeys does not read this event. To enable cooperation with the supplied
 
 From a separate copy of the TrueKeys source, run `git apply --check <path-to-patch>`, then `git apply <path-to-patch>`. Build with `cargo build --release -p truekeys-runtime --features standin --locked`. With the game closed, back up the installed TrueKeys stand-in and replace it with the resulting `truekeys_runtime.dll` using the installed stand-in's filename. Keep the game's original FidelityFX DLL backup intact.
 
-The patched runtime checks the event once per input tick. I also suspend TrueKeys cursor management in its window procedure and request release of its own clip and visibility state on the window thread. While it is set, I clear TrueKeys' published input and skip its normal input step and camera additions. When the event is reset, normal processing resumes. The event name includes the process ID. A stock runtime or missing JaviMap event leaves TrueKeys on its normal path.
+The patched runtime checks the event once per input tick. I also suspend TrueKeys cursor management in its window procedure and request release of its own clip and visibility state on the window thread. While it is set, I suppress TrueKeys camera additions while keeping its normal key, button and action processing active. When the event is reset, normal processing resumes. The event name includes the process ID. A stock runtime or missing JaviMap event leaves TrueKeys on its normal path.
 
 I have verified the builds and the event's set/reset behavior in tests. I still need to test the two patched mods together in game, including opening and closing the map, camera stability, cursor navigation and resuming normal controls. I also recommend testing JaviMap with no TrueKeys installed.
 
@@ -87,7 +87,7 @@ I updated the optional TrueKeys patch to yield cursor management for the whole V
 
 ### Shared cursor ownership
 
-My latest test showed F6 visible again, with camera movement, and F6 could also activate VODKA's cursor while JaviMap was open. I extended the optional TrueKeys signal to cover both the open JaviMap panel and active VODKA cursor mode. The new event is `JaviMap.InputOwned.v2` with the process ID appended. TrueKeys pauses its input and camera additions while either owns the mouse.
+My latest test showed F6 visible again, with camera movement, and F6 could also activate VODKA's cursor while JaviMap was open. I extended the optional TrueKeys signal to cover both the open JaviMap panel and active VODKA cursor mode. The new event is `JaviMap.InputOwned.v2` with the process ID appended. TrueKeys suppresses camera additions while either owns the mouse and continues processing normal actions.
 
 I also filter F6 from the supported VODKA asynchronous key and raw keyboard paths while JaviMap is open. The queued opening release still uses its marked window message. Other input paths can bypass these hooks. I require the matching JaviMap and TrueKeys builds for the new signal. Without TrueKeys, JaviMap continues on its existing path.
 
@@ -111,3 +111,7 @@ I still need to test whether this removes the visible flash and whether other mo
 For stock TrueKeys conflicts, I recommend testing with TrueKeys disabled first. If that resolves the conflict, users can choose to build the optional patch or report the conflict upstream. I do not modify another mod or its settings automatically. A VODKA build with an unrecognized signature skips the F6 release and logs the failure. Other input paths can bypass the guards.
 
 The standard build command is `cargo build --release --locked` in `src/padhold`. Install both the ASI and reader from that build. Keep the existing Lua data and user progress. The optional TrueKeys patch is not required to compile JaviMap.
+
+### Preserve normal TrueKeys actions
+
+The earlier patch returned early from the entire TrueKeys input tick while the ownership event was set. This could suppress normal interactions. I removed that early return and restrict suppression to camera additions and cursor management. I still need in-game regression testing of normal controls.
