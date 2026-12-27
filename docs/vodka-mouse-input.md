@@ -98,3 +98,16 @@ I tested packet filtering and rebuilt both projects. I still need to verify came
 I added a window-procedure guard for direct F6 messages while the panel is open. I forward my marked release and leave other messages alone. The subclass stays in the chain in pass-through mode after closing the panel so I do not overwrite another mod's subclass. I log blocked direct messages. The bounded state-release fallback remains available for input paths that bypass the window procedure.
 
 I still need to test whether this removes the visible flash and whether other mods preserve their window behavior.
+
+### Stock installations
+
+| Setup | Expected behavior |
+| --- | --- |
+| VODKA without TrueKeys | Build and install the JaviMap ASI and matching raw reader. No VODKA source changes or TrueKeys files are required. The VODKA executable signature must match for cursor release. |
+| VODKA with stock TrueKeys | JaviMap runs without a TrueKeys dependency, but stock TrueKeys does not read the ownership event and may still move the camera or manage the cursor. I cannot guarantee exclusive cursor ownership in this combination. |
+| VODKA with cooperating TrueKeys | Apply the included optional patch to the matching TrueKeys source and build it. Use the matching JaviMap build. This integration still needs in-game verification. |
+| ViceHook without VODKA or TrueKeys | The generic profile uses ViceHook input blocking and the separate reader. It does not install VODKA hooks. I have not verified this host in game. |
+
+For stock TrueKeys conflicts, I recommend testing with TrueKeys disabled first. If that resolves the conflict, users can choose to build the optional patch or report the conflict upstream. I do not modify another mod or its settings automatically. A VODKA build with an unrecognized signature skips the F6 release and logs the failure. Other input paths can bypass the guards.
+
+The standard build command is `cargo build --release --locked` in `src/padhold`. Install both the ASI and reader from that build. Keep the existing Lua data and user progress. The optional TrueKeys patch is not required to compile JaviMap.
