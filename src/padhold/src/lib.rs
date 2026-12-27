@@ -73,11 +73,12 @@ static SUB_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 pub(crate) static OWN_MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 const F6_DIAGNOSTICS: bool = false;
 static IMG_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
-static RAW_MOUSE_STARTED: AtomicBool = AtomicBool::new(false);
 
 mod img;
 mod input_host;
+mod input_policy;
 mod raw_filter;
+mod raw_mouse;
 mod raw_relay;
 mod vodka_keys;
 mod truekeys_panel;
@@ -227,6 +228,50 @@ unsafe extern "system" fn on_event(_name: *const u8, json: *const u8, _ctx: *mut
     OPEN.store(json_has_true(&buf[..n]), Ordering::Relaxed);
 }
 
+unsafe fn start_input_backend(
+    backend: input_policy::InputBackend,
+    host: input_host::InputHost,
+    emit_ptr: usize,
+    log: FnLogLine,
+) -> usize {
+    match backend {
+        input_policy::InputBackend::Legacy => {
+            raw_mouse::start(emit_ptr, log as usize);
+            log_line(Some(log), "JaviMap input adapter: legacy in-process raw mouse");
+            0
+        }
+        input_policy::InputBackend::Relay => {
+            let filter_count = if host.is_vodka() {
+                host.install_mouse_filter()
+            } else {
+                0
+            };
+            raw_relay::start(0, emit_ptr, log as usize);
+            if host.is_vodka() {
+                log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
+            } else {
+                log_line(Some(log), "JaviMap input adapter: relay backend on a non-VODKA host (no import filter)");
+            }
+            filter_count
+        }
+    }
+}
+
+unsafe fn stop_input_backend(backend: input_policy::InputBackend, log: FnLogLine) {
+    match backend {
+        input_policy::InputBackend::Legacy => {
+            raw_mouse::stop();
+            log_line(Some(log), "JaviMap input adapter: stopped legacy raw mouse");
+        }
+        input_policy::InputBackend::Relay => {
+            raw_relay::stop();
+            vodka_keys::stop_guard();
+            truekeys_panel::set(false);
+            log_line(Some(log), "JaviMap input adapter: stopped relay reader");
+        }
+    }
+}
+
 unsafe fn script_main_impl() {
     let vh = GetModuleHandleW(wide("ViceHook.dll").as_ptr());
     if vh.is_null() {
@@ -266,31 +311,31 @@ unsafe fn script_main_impl() {
         }
         log_line(Some(log), &format!("gta6-map-pad-hold: sys locale langid=0x{:04X} -> {}", langid, lang));
     }
-    if let Some(d) = data_dir {
+    if let Some(d) = data_dir.clone() {
         if !IMG_WORKER_STARTED.swap(true, Ordering::AcqRel) {
             img::spawn_worker(d, log as usize);
         }
     }
-    
-    if !input_host::current().is_vodka() {
-        let mut pinned = null_mut();
-        if GetModuleHandleExW(5, script_main as *const () as *const u16, &mut pinned) == 0 {
-            log_line(Some(log), "JaviMap: could not pin input module");
-            return;
-        }
+
+    let host = input_host::current();
+    let mut pinned = null_mut();
+    if GetModuleHandleExW(5, script_main as *const () as *const u16, &mut pinned) == 0 {
+        log_line(Some(log), "JaviMap: could not pin input module");
+        return;
     }
-    if !RAW_MOUSE_STARTED.swap(true, Ordering::AcqRel) {
-        // Keep raw-input registration outside the game for every host.
-        raw_relay::start(0, emit_ptr, log as usize);
-    }
-    let mut was = false;
-    if input_host::current().is_vodka() && !truekeys_panel::initialize() {
+    input_policy::ensure_mode_file(data_dir.as_deref());
+    let mut mode = input_policy::read_mode(data_dir.as_deref());
+    let mut backend = input_policy::resolve(mode, host.is_vodka());
+    let mut filter_count = start_input_backend(backend, host, emit_ptr, log);
+    if host.is_vodka() && !truekeys_panel::initialize() {
         log_line(Some(log), "JaviMap: optional TrueKeys panel event unavailable");
     }
-    let filter_count = input_host::current().install_mouse_filter();
-    if input_host::current().is_vodka() {
-        log_line(Some(log), &format!("JaviMap raw filter: installed {} VODKA imports", filter_count));
-    }
+    log_line(Some(log), &format!(
+        "JaviMap input adapter: mode={:?} host={:?} backend={:?}",
+        mode, host, backend
+    ));
+    let mut mode_check_at = std::time::Instant::now();
+    let mut was = false;
     let mut guard_failed = false;
     let mut last_f6 = None;
     let mut last_cursor_state = None;
@@ -300,8 +345,28 @@ unsafe fn script_main_impl() {
     let mut clip_synced = false;
     let mut clip_seq = 0u32;
     loop {
+        if mode_check_at.elapsed() >= std::time::Duration::from_millis(500) {
+            mode_check_at = std::time::Instant::now();
+            let new_mode = input_policy::read_mode(data_dir.as_deref());
+            if new_mode != mode {
+                let new_backend = input_policy::resolve(new_mode, host.is_vodka());
+                log_line(Some(log), &format!(
+                    "JaviMap input adapter: mode {:?} -> {:?} (backend {:?} -> {:?})",
+                    mode, new_mode, backend, new_backend
+                ));
+                mode = new_mode;
+                if new_backend != backend {
+                    stop_input_backend(backend, log);
+                    backend = new_backend;
+                    filter_count = start_input_backend(backend, host, emit_ptr, log);
+                    release_check = None;
+                    guard_failed = false;
+                    filter_log_at = std::time::Instant::now();
+                }
+            }
+        }
         let open = OPEN.load(Ordering::Relaxed);
-        if input_host::current().is_vodka() {
+        if host.is_vodka() && backend == input_policy::InputBackend::Relay {
             let cursor = vodka_keys::cursor_state();
             if input_host::vodka_cursor_enabled() && cursor_enforcement.should_release(open, cursor, std::time::Instant::now()) {
                 let status = vodka_keys::release_cursor();
@@ -328,14 +393,21 @@ unsafe fn script_main_impl() {
                 release_check = None;
             }
         }
-        if filter_count > 0 && input_host::vodka_cursor_enabled() {
+        if filter_count > 0
+            && backend == input_policy::InputBackend::Relay
+            && input_host::vodka_cursor_enabled()
+        {
             let guarded = vodka_keys::sync_guard(open, module);
             if !guarded && !guard_failed {
                 log_line(Some(log), "JaviMap: VODKA F6 guard unavailable for foreground window");
             }
             guard_failed = !guarded;
         }
-        if filter_count > 0 && open && filter_log_at.elapsed() >= std::time::Duration::from_secs(2) {
+        if filter_count > 0
+            && backend == input_policy::InputBackend::Relay
+            && open
+            && filter_log_at.elapsed() >= std::time::Duration::from_secs(2)
+        {
             let blocked = vodka_keys::take_blocked_messages();
             if blocked > 0 {
                 log_line(Some(log), &format!("JaviMap: blocked {} direct F6 messages", blocked));
@@ -415,11 +487,12 @@ mod owner_tests {
 
 unsafe extern "C" fn on_unload() {
     release_input_owner();
+    raw_relay::stop();
+    raw_mouse::stop();
     vodka_keys::stop_guard();
     truekeys_panel::set(false);
     OPEN.store(false, Ordering::Release);
     raw_filter::READER_READY.store(false, Ordering::Release);
-    RAW_MOUSE_STARTED.store(false, Ordering::Release);
     IMG_WORKER_STARTED.store(false, Ordering::Release);
     REGISTERED.store(false, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::AcqRel);

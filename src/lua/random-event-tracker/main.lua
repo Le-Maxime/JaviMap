@@ -237,6 +237,8 @@ local TAG_STYLE = {
   ["曼巴零件"] = { 0xFF954C2E, C.ORANGE }, ["组装零件"] = { 0xDB35BB38, 0xF0A8FFFF },
   ["扫10个解锁"] = { 0x91DFEC24, C.TEAL }, ["1010委托"] = { 0x91DFEC24, C.TEAL },
   ["提前获取法"] = { 0x7BE08A28, C.GREEN }, ["收藏自用参考"] = { 0x3D5FCD45, C.TEAL },
+  ["裸体派对"] = { 0xFD5C8832, C.PINKS },
+  ["固定机位"] = { 0x7BE08A28, C.GREEN }, ["装备补给"] = { 0x91DFEC24, C.TEAL },
 }
 local function tag_colors(tag)
   local st = TAG_STYLE[tag]
@@ -475,7 +477,9 @@ LOC.TAG_EN = {
   ["扫10个解锁"] = "Scan 10",
   ["1010委托"] = "1010 Contract",
   ["提前获取法"] = "Early Spawn Trick",
-  ["收藏自用参考"] = "Collector Variant"
+  ["收藏自用参考"] = "Collector Variant",
+  ["裸体派对"] = "Nude Party",
+  ["固定机位"] = "Fixed Heli", ["装备补给"] = "Gear Supply"
 }
 
 LOC.GROUP_EN = {
@@ -1300,7 +1304,8 @@ local function run_search()
     local gname = string.lower((g.name_en or "") ~= "" and (g.name or "") .. " " .. g.name_en or g.name or "")
     local bname = string.lower((b.slug and LOC.BUCKET_EN[b.slug]) and (LOC.BUCKET_EN[b.slug] .. " " .. (b.name or "")) or (b.name or ""))
     local desc = string.lower(t.desc or "") .. " " .. string.lower(t.desc_en or "")
-    local hay = name .. " " .. en .. " " .. area .. " " .. bname .. " " .. gname .. " " .. desc
+    local taghay = string.lower(t.tag or "") .. " " .. string.lower(LOC.TAG_EN[t.tag] or "")
+    local hay = name .. " " .. en .. " " .. area .. " " .. bname .. " " .. gname .. " " .. desc .. " " .. taghay
     -- 拼音字段：名称/区域/分类/大类的全拼与首字母
     local nf, ni = t.nf or "", t.ni or ""
     local af, ai = t.af or "", t.ai or ""

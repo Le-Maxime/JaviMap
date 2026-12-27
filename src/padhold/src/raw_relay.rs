@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 type H = *mut c_void;
+static RELAY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static RELAY_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut H) -> i32;
@@ -30,6 +32,12 @@ fn reader_path() -> Option<PathBuf> {
         )
     }
 }
+pub fn stop() {
+    RELAY_ACTIVE.store(false, Ordering::Release);
+    RELAY_GENERATION.fetch_add(1, Ordering::AcqRel);
+    crate::raw_filter::READER_READY.store(false, Ordering::Release);
+}
+
 pub fn start(_: usize, emit_event: usize, log_line: usize) {
     if emit_event == 0 {
         return;
@@ -37,7 +45,8 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
     let emit: unsafe extern "system" fn(*const u8, *const u8) -> i32 =
         unsafe { std::mem::transmute(emit_event) };
     let log: unsafe extern "system" fn(*const u8) = unsafe { std::mem::transmute(log_line) };
-    let generation = crate::GENERATION.load(Ordering::Acquire);
+    let generation = RELAY_GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    RELAY_ACTIVE.store(true, Ordering::Release);
     let _ = std::thread::spawn(move || {
         let report = |s: &str| {
             if let Ok(c) = std::ffi::CString::new(s) {
@@ -84,12 +93,12 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
         let mut left = false;
         let mut right = false;
         let mut wheel = 0i32;
-        let mut last = Instant::now();
+        let mut last = Instant::now() - Duration::from_millis(200);
         loop {
-            if crate::GENERATION.load(Ordering::Acquire) != generation {
+            if RELAY_GENERATION.load(Ordering::Acquire) != generation {
                 break;
             }
-            let packet = match rx.recv_timeout(Duration::from_millis(8)) {
+            let packet = match rx.recv_timeout(Duration::from_millis(4)) {
                 Ok(p) => Some(p),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(_) => {
@@ -97,7 +106,7 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
                     break;
                 }
             };
-            if crate::GENERATION.load(Ordering::Acquire) != generation {
+            if RELAY_GENERATION.load(Ordering::Acquire) != generation {
                 break;
             }
             if packet.is_some_and(|p| p[0] == i32::MIN && p[1..].iter().all(|&v| v == 0)) {
@@ -111,13 +120,16 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
                 wheel = 0;
                 continue;
             }
+            let mut need_emit = false;
             if !was_open {
                 nx = 0.5;
                 ny = 0.5;
                 left = false;
                 right = false;
-                was_open = true
+                was_open = true;
+                need_emit = true;
             }
+            let mut clicked = false;
             if let Some([dx, dy, flags, w, wid, hei]) = packet {
                 if wid > 0 && hei > 0 {
                     nx = (nx + dx as f32 * 1.35 / wid as f32).clamp(0.0, 1.0);
@@ -125,21 +137,29 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
                 }
                 if flags & 1 != 0 {
                     lc = lc.wrapping_add(1);
-                    left = true
+                    left = true;
+                    clicked = true;
                 }
                 if flags & 2 != 0 {
                     left = false
                 }
                 if flags & 4 != 0 {
                     rc = rc.wrapping_add(1);
-                    right = true
+                    right = true;
+                    clicked = true;
                 }
                 if flags & 8 != 0 {
                     right = false
                 }
                 wheel = wheel.saturating_add(w);
             }
-            if packet.is_some() || last.elapsed() >= Duration::from_millis(120) {
+            // Coalesce motion to roughly 250 Hz so the Lua event queue does not
+            // receive every raw mouse packet. Clicks bypass the interval.
+            if need_emit
+                || clicked
+                || (packet.is_some() && last.elapsed() >= Duration::from_millis(4))
+                || last.elapsed() >= Duration::from_millis(120)
+            {
                 let json = format!(
                     r#"{{"x":{:.6},"y":{:.6},"d":{},"l":{},"r":{},"lc":{},"rc":{}}}"#,
                     nx, ny, wheel, left as u8, right as u8, lc, rc
@@ -153,7 +173,8 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
                 last = Instant::now();
             }
         }
-        if crate::GENERATION.load(Ordering::Acquire) == generation {
+        if RELAY_GENERATION.load(Ordering::Acquire) == generation {
+            RELAY_ACTIVE.store(false, Ordering::Release);
             crate::raw_filter::READER_READY.store(false, Ordering::Release);
         }
         let _ = child.kill();

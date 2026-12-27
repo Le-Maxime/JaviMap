@@ -1,5 +1,6 @@
 //! Host-specific input policy. Add future launcher adapters here.
-//! All profiles currently use the separate raw reader and ViceHook input API.
+//! The selected backend is controlled by `input_policy.rs` and can be changed
+//! at runtime through the mod's `input_mode.txt`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputHost {

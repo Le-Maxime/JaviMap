@@ -84,7 +84,10 @@ unsafe extern "system" fn buffer_hook(data: *mut c_void, size: *mut u32, header:
 }
 unsafe extern "system" fn key_hook(key: i32) -> i16 {
     let next: Key = std::mem::transmute(KEY.load(Ordering::Acquire));
-    if (crate::OPEN.load(Ordering::Acquire) && key == 0x75 && crate::input_host::vodka_cursor_enabled())
+    if (crate::raw_relay::RELAY_ACTIVE.load(Ordering::Acquire)
+        && crate::OPEN.load(Ordering::Acquire)
+        && key == 0x75
+        && crate::input_host::vodka_cursor_enabled())
         || (blocking() && matches!(key, 1 | 2 | 4 | 5 | 6))
     {
         0
@@ -122,7 +125,11 @@ pub fn is_vodka() -> bool {
         let name = String::from_utf16_lossy(&path[..n]);
         name.rsplit(['\\', '/'])
             .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case("vodka.exe"))
+            .is_some_and(|s| {
+                s.eq_ignore_ascii_case("vodka.exe")
+                    || s.eq_ignore_ascii_case("vodka-continued.exe")
+                    || s.eq_ignore_ascii_case("vodka-legacy.exe")
+            })
     })
 }
 pub unsafe fn install() -> usize {
