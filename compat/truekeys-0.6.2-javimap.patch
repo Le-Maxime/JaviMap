@@ -169,7 +169,7 @@ index 0000000..63f9495
 +#[cfg(test)]
 +pub fn vodka_host() -> bool { false }
 diff --git a/crates/controls/src/lib.rs b/crates/controls/src/lib.rs
-index 710ecf3..f9ea243 100644
+index 710ecf3..db8b844 100644
 --- a/crates/controls/src/lib.rs
 +++ b/crates/controls/src/lib.rs
 @@ -19,6 +19,7 @@ extern crate alloc;
@@ -187,7 +187,7 @@ index 710ecf3..f9ea243 100644
 +        // Cursor ownership only controls camera additions and Windows cursor
 +        // management. Keep normal key, button and action processing running.
 +        let cursor_owned = crate::javimap::update();
-+        crate::confine::suspend(host::os::focused_window(), cursor_owned || crate::javimap::vodka_host());
++        crate::confine::suspend(host::os::focused_window(), cursor_owned || (crate::javimap::vodka_host() && !k.cfg.vodka));
 +        if cursor_owned {
 +            camera::NATIVE_ON.store(false, Ordering::Release);
 +            let _ = camera::take();

@@ -121,3 +121,7 @@ The earlier patch returned early from the entire TrueKeys input tick while the o
 TrueKeys' `vodka = on` option intentionally changes VODKA's effective `Enabled` setting to 0 and requests a restart. VODKA's F6 cursor mode is then unavailable. I check the bindings file supplied through `LARP_MNK_BINDINGS` and skip VODKA-specific F6 interception and releases when it explicitly disables input. If the file cannot be read, the existing VODKA behavior remains the fallback.
 
 The optional TrueKeys patch still coordinates camera ownership with JaviMap. Stock TrueKeys does not receive this signal. Updating TrueKeys can replace the patched DLL, so I must reapply and rebuild the patch after an update. Normal TrueKeys actions remain enabled. I have not verified this combination in game.
+
+### Cursor visibility with TrueKeys VODKA mode
+
+I corrected the patch to let TrueKeys manage cursor visibility when its VODKA option is on. In that configuration VODKA input is disabled. The earlier patch suspended cursor management based only on the process name, which could leave the cursor visible during play. In-game verification is still pending.
