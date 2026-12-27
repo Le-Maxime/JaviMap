@@ -302,10 +302,13 @@ fn fetch_one(dir: &PathBuf, id: &str, url: &str, log_fn: usize) {
     log_line(log_fn, &format!("gta6-map-pad-hold: img fetch done ok=false id={id} err={last_err}"));
 }
 
-fn worker_loop(dir: PathBuf, log_fn: usize) {
+fn worker_loop(dir: PathBuf, log_fn: usize, generation: u64) {
     let req_path = dir.join("img_req.txt");
     let mut last_line = String::new();
     loop {
+        if crate::GENERATION.load(std::sync::atomic::Ordering::Acquire) != generation {
+            break;
+        }
         if !crate::OPEN.load(std::sync::atomic::Ordering::Relaxed) {
             last_line.clear();
             std::thread::sleep(Duration::from_millis(250));
@@ -329,7 +332,8 @@ fn worker_loop(dir: PathBuf, log_fn: usize) {
 }
 
 pub fn spawn_worker(dir: PathBuf, log_fn: usize) {
+    let generation = crate::GENERATION.load(std::sync::atomic::Ordering::Acquire);
     let _ = std::thread::Builder::new()
         .name("gta6-map-img-worker".into())
-        .spawn(move || worker_loop(dir, log_fn));
+        .spawn(move || worker_loop(dir, log_fn, generation));
 }

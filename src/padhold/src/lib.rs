@@ -71,6 +71,7 @@ static REGISTERED: AtomicBool = AtomicBool::new(false);
 static INPUT_OWNER: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SUB_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 pub(crate) static OWN_MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+const F6_DIAGNOSTICS: bool = false;
 static IMG_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
 static RAW_MOUSE_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -311,12 +312,14 @@ unsafe fn script_main_impl() {
             }
             // TrueKeys must yield while either cursor owns mouse input.
             truekeys_panel::set(open || cursor == Some(1));
-            let f6 = vodka_keys::f6_down();
-            let state = cursor;
-            if f6 != last_f6 || state != last_cursor_state {
-                log_line(Some(log), &format!("JaviMap F6 diagnostic: down={:?} cursor={:?} panel={}", f6, state, open));
-                last_f6 = f6;
-                last_cursor_state = state;
+            if F6_DIAGNOSTICS {
+                let f6 = vodka_keys::f6_down();
+                let state = cursor;
+                if f6 != last_f6 || state != last_cursor_state {
+                    log_line(Some(log), &format!("JaviMap F6 diagnostic: down={:?} cursor={:?} panel={}", f6, state, open));
+                    last_f6 = f6;
+                    last_cursor_state = state;
+                }
             }
         }
         if let Some(at) = release_check {
@@ -338,7 +341,9 @@ unsafe fn script_main_impl() {
                 log_line(Some(log), &format!("JaviMap: blocked {} direct F6 messages", blocked));
             }
             let (reports, motion) = raw_filter::take_counts();
-            log_line(Some(log), &format!("JaviMap raw filter: {} reports, {} motion reports blocked", reports, motion));
+            if reports != 0 {
+                log_line(Some(log), &format!("JaviMap raw filter: {} reports, {} motion reports blocked", reports, motion));
+            }
             filter_log_at = std::time::Instant::now();
         }
         if open {
@@ -415,6 +420,7 @@ unsafe extern "C" fn on_unload() {
     OPEN.store(false, Ordering::Release);
     raw_filter::READER_READY.store(false, Ordering::Release);
     RAW_MOUSE_STARTED.store(false, Ordering::Release);
+    IMG_WORKER_STARTED.store(false, Ordering::Release);
     REGISTERED.store(false, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
