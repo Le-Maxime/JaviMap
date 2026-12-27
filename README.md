@@ -1,7 +1,7 @@
 # JaviMap — GTA6 内置地图 (GTA6 Built-in Map Assistant)
 
 An in-game interactive map & checklist overlay for **GTA6 PC Story Mode (offline single-player only)** on **ViceHook 0.31.0+** (LMB / larp style environments, with ViceMenu or ViceLua).
-Built with a Lua overlay + a self-contained Rust `.asi` helper plugin (static CRT, no Python, no external downloader `.exe`, no VC++ runtime install required).
+Built with a Lua overlay and a Rust `.asi` helper plugin. On VODKA, I use the accompanying `javimap-raw-reader.exe` for mouse input. Both are built from the included Rust source.
 
 > **ONLY for offline Story Mode. NEVER use in GTA Online / multiplayer.**
 
@@ -38,3 +38,10 @@ Paste to any AI agent that can operate files on your PC:
 - One-click native GPS waypoint (press again to cancel); completion checkmarks saved in `progress.json` (never overwritten on upgrade).
 - Bilingual UI (`Auto` follows Windows display language); English search ranking + Chinese pinyin IME.
 - Colored tags & series grouping; full controller/mouse input isolation (**START cannot be intercepted**).
+
+
+## VODKA mouse input
+
+I keep `javimap-raw-reader.exe` beside `gta6-map-pad-hold.asi` in the mods directory. I build both from `src/padhold` with `cargo build --release --locked`.
+
+I check VODKA's cursor state when the panel opens and release it if active. I guard queued F6 messages while the panel is open and restore normal F6 access when it closes. See [my VODKA input notes](docs/vodka-mouse-input.md) for compatibility limits, testing, recovery and the optional TrueKeys patch.

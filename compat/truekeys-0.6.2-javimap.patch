@@ -1,0 +1,207 @@
+diff --git a/crates/controls/src/camera.rs b/crates/controls/src/camera.rs
+index b051299..34c10ce 100644
+--- a/crates/controls/src/camera.rs
++++ b/crates/controls/src/camera.rs
+@@ -535,6 +535,9 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
+     let to = if bypass != 0 && BYPASS_ON.load(Ordering::Relaxed) { bypass } else { base + LOOK_PULL as usize };
+     let orig: unsafe extern "system" fn(usize, usize) -> u64 = core::mem::transmute(to);
+     let r = orig(block, flag);
++    if crate::javimap::active() {
++        return r;
++    }
+     if block < 0x10000 || block & 3 != 0 {
+         return r;
+     }
+diff --git a/crates/controls/src/confine.rs b/crates/controls/src/confine.rs
+index f510034..414fa51 100644
+--- a/crates/controls/src/confine.rs
++++ b/crates/controls/src/confine.rs
+@@ -197,6 +197,7 @@ mod window {
+     static OUT: AtomicBool = AtomicBool::new(false);
+     /// Whether `os::cursor_hide()` was applied by us for active play.
+     static PLAY_HIDDEN: AtomicBool = AtomicBool::new(false);
++    static SUSPENDED: AtomicBool = AtomicBool::new(false);
+     /// Periodic watchdog timestamp (ms) for catching external cursor unhide/unpin in play.
+     static LAST_WATCH_MS: AtomicU64 = AtomicU64::new(0);
+     /// The window is being moved or sized, or its menu is open.
+@@ -206,9 +207,23 @@ mod window {
+     static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
+     static FOCUS: host::lock::Lock<Refocus> = host::lock::Lock::new(Refocus::new());
+ 
++    /// Yield our cursor management to another panel. Windows cursor operations
++    /// must run on the window thread, so request a synchronization message.
++    pub fn suspend(hwnd: Option<Hwnd>, suspended: bool) {
++        let changed = SUSPENDED.swap(suspended, Relaxed) != suspended;
++        if changed {
++            PLAY.store(false, Relaxed);
++            WANT_OUT.store(false, Relaxed);
++            if let Some(h) = hwnd {
++                let _ = os::post_message_w(h, WM_APP_SYNC_CURSOR, 0, 0);
++            }
++        }
++    }
++
+     /// Updates `PLAY` and `WANT_OUT` from the game thread and wakes the window thread immediately
+     /// on transitions (or if Windows/an overlay made the cursor visible again mid-play).
+     pub fn sync_state(hwnd: Option<Hwnd>, play: bool, want_out: bool, now_ms: u64) {
++        if SUSPENDED.load(Relaxed) { return; }
+         let prev_play = PLAY.swap(play, Relaxed);
+         let prev_want = WANT_OUT.swap(want_out, Relaxed);
+         if host::native::on() {
+@@ -255,7 +270,7 @@ mod window {
+ 
+     /// Keep a host's decision not to activate, and leave the title bar and borders to Windows.
+     pub fn activation_result(msg: u32, lparam: isize, result: isize) -> isize {
+-        if CONFINE.load(Relaxed) && msg == WM_MOUSEACTIVATE && lparam & 0xFFFF == HTCLIENT && result == 1 {
++        if !SUSPENDED.load(Relaxed) && CONFINE.load(Relaxed) && msg == WM_MOUSEACTIVATE && lparam & 0xFFFF == HTCLIENT && result == 1 {
+             2 // MA_ACTIVATEANDEAT
+         } else {
+             result
+@@ -264,6 +279,7 @@ mod window {
+ 
+     /// Before the host's and the game's own handling of a message.
+     pub fn before(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) {
++        if SUSPENDED.load(Relaxed) { return; }
+         match msg {
+             WM_KILLFOCUS | WM_ACTIVATEAPP | WM_ACTIVATE
+                 if msg == WM_KILLFOCUS || wparam & 0xFFFF == 0 => {
+@@ -319,7 +335,7 @@ mod window {
+     /// `WM_SETCURSOR` over the game's picture: the arrow while a menu wants it out, none in play.
+     /// `true`: handled (the window procedure returns 1).
+     pub fn set_cursor(hwnd: Hwnd, lparam: isize) -> bool {
+-        if lparam & 0xFFFF != HTCLIENT {
++        if SUSPENDED.load(Relaxed) || lparam & 0xFFFF != HTCLIENT {
+             return false;
+         }
+         if WANT_OUT.load(Relaxed) {
+@@ -335,6 +351,11 @@ mod window {
+ 
+     /// After it: whatever the host did to the clip is put right at once.
+     pub fn after(hwnd: Hwnd, msg: u32) {
++        if SUSPENDED.load(Relaxed) {
++            OUT.store(false, Relaxed);
++            let_go();
++            return;
++        }
+         if msg != WM_INPUT {
+             check(hwnd);
+         }
+diff --git a/crates/controls/src/javimap.rs b/crates/controls/src/javimap.rs
+new file mode 100644
+index 0000000..63f9495
+--- /dev/null
++++ b/crates/controls/src/javimap.rs
+@@ -0,0 +1,76 @@
++//! Optional JaviMap cooperation. No event means normal TrueKeys behavior.
++use core::sync::atomic::{AtomicBool, Ordering};
++
++static ACTIVE: AtomicBool = AtomicBool::new(false);
++
++pub fn active() -> bool {
++    ACTIVE.load(Ordering::Acquire)
++}
++
++#[cfg(not(test))]
++pub fn update() -> bool {
++    use core::sync::atomic::{AtomicU64, AtomicUsize};
++    use crate::host;
++    static HANDLE: AtomicUsize = AtomicUsize::new(0);
++    static WAIT: AtomicUsize = AtomicUsize::new(0);
++    static RETRY: AtomicU64 = AtomicU64::new(0);
++    if host::native::on() {
++        return false;
++    }
++    unsafe {
++        let mut handle = HANDLE.load(Ordering::Acquire);
++        if handle == 0 {
++            let now = host::sys::now_ms();
++            if now < RETRY.load(Ordering::Relaxed) {
++                return false;
++            }
++            RETRY.store(now.saturating_add(250), Ordering::Relaxed);
++            let kernel = unsafe { host::win::module("kernel32.dll") };
++            if kernel == 0 { return false; }
++            let open = host::win::exported(kernel, "OpenEventW");
++            let pid = host::win::exported(kernel, "GetCurrentProcessId");
++            let wait = host::win::exported(kernel, "WaitForSingleObject");
++            if open == 0 || pid == 0 || wait == 0 { return false; }
++            let pid: extern "system" fn() -> u32 = core::mem::transmute(pid);
++            let open: extern "system" fn(u32, i32, *const u16) -> usize = core::mem::transmute(open);
++            let name: alloc::vec::Vec<u16> = alloc::format!(r"Local\JaviMap.InputOwned.v2.{}", pid())
++                .encode_utf16().chain(Some(0)).collect();
++            handle = open(0x00100000, 0, name.as_ptr());
++            if handle == 0 { return false; }
++            WAIT.store(wait, Ordering::Release);
++            HANDLE.store(handle, Ordering::Release);
++            // The process owns this synchronization handle until exit.
++        }
++        let wait: extern "system" fn(usize, u32) -> u32 = core::mem::transmute(WAIT.load(Ordering::Acquire));
++        let active = wait(handle, 0) == 0;
++        ACTIVE.store(active, Ordering::Release);
++        active
++    }
++}
++
++#[cfg(test)]
++pub fn update() -> bool { false }
++
++// VODKA owns the Windows cursor even when JaviMap is closed.
++#[cfg(not(test))]
++pub fn vodka_host() -> bool {
++    use core::sync::atomic::AtomicU8;
++    use crate::host;
++    static HOST: AtomicU8 = AtomicU8::new(0);
++    let cached = HOST.load(Ordering::Acquire);
++    if cached != 0 { return cached == 1; }
++    let kernel = unsafe { host::win::module("kernel32.dll") };
++    let addr = unsafe { host::win::exported(kernel, "GetModuleFileNameW") };
++    if addr == 0 { return false; }
++    let get: extern "system" fn(usize, *mut u16, u32) -> u32 = unsafe { core::mem::transmute(addr) };
++    let mut path = [0u16; 32768];
++    let n = get(0, path.as_mut_ptr(), path.len() as u32) as usize;
++    if n == 0 || n >= path.len() { return false; }
++    let name = path[..n].rsplit(|&c| c == b'\\' as u16 || c == b'/' as u16).next().unwrap_or(&[]);
++    let vodka = alloc::string::String::from_utf16_lossy(name).eq_ignore_ascii_case("vodka.exe");
++    HOST.store(if vodka { 1 } else { 2 }, Ordering::Release);
++    vodka
++}
++
++#[cfg(test)]
++pub fn vodka_host() -> bool { false }
+diff --git a/crates/controls/src/lib.rs b/crates/controls/src/lib.rs
+index 710ecf3..db8b844 100644
+--- a/crates/controls/src/lib.rs
++++ b/crates/controls/src/lib.rs
+@@ -19,6 +19,7 @@ extern crate alloc;
+ extern crate truekeys_host as host;
+ 
+ mod camera;
++mod javimap;
+ #[cfg_attr(test, allow(dead_code))]
+ mod config;
+ #[cfg(not(test))]
+@@ -1823,6 +1824,15 @@ mod game {
+         }
+         let now = sys::now_ms();
+ 
++        // Cursor ownership only controls camera additions and Windows cursor
++        // management. Keep normal key, button and action processing running.
++        let cursor_owned = crate::javimap::update();
++        crate::confine::suspend(host::os::focused_window(), cursor_owned || (crate::javimap::vodka_host() && !k.cfg.vodka));
++        if cursor_owned {
++            camera::NATIVE_ON.store(false, Ordering::Release);
++            let _ = camera::take();
++        }
++
+         // Keys. The game's keyboard table has the keyboard (only while the game has focus);
+         // mouse buttons come from Windows while the game's window is in front.
+         if host::native::on() {
+@@ -2802,7 +2812,7 @@ mod game {
+         let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
+         let live = focus.is_some() && state != "menu" && !phone_here && !pad_mode;
+         let play_cursor = focus.is_some() && state != "menu";
+-        let menu_blocks_look = k.picker_open || shop_accept;
++        let menu_blocks_look = cursor_owned || k.picker_open || shop_accept;
+         let native = k.cfg.mouse.camera == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
+         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
+         // With a controller the right stick looks as the game has it: coasting, the vehicle
