@@ -333,6 +333,10 @@ unsafe fn script_main_impl() {
             guard_failed = !guarded;
         }
         if filter_count > 0 && open && filter_log_at.elapsed() >= std::time::Duration::from_secs(2) {
+            let blocked = vodka_keys::take_blocked_messages();
+            if blocked > 0 {
+                log_line(Some(log), &format!("JaviMap: blocked {} direct F6 messages", blocked));
+            }
             let (reports, motion) = raw_filter::take_counts();
             log_line(Some(log), &format!("JaviMap raw filter: {} reports, {} motion reports blocked", reports, motion));
             filter_log_at = std::time::Instant::now();

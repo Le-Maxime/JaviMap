@@ -12,6 +12,9 @@ type H = *mut c_void;
 #[link(name = "user32")]
 extern "system" {
     fn GetForegroundWindow() -> H;
+    fn GetWindowLongPtrW(window: H, index: i32) -> isize;
+    fn SetWindowLongPtrW(window: H, index: i32, value: isize) -> isize;
+    fn CallWindowProcW(proc: isize, window: H, msg: u32, wp: usize, lp: isize) -> isize;
     fn GetAsyncKeyState(key: i32) -> i16;
     fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
     fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
@@ -36,6 +39,9 @@ static STATE: OnceLock<Option<usize>> = OnceLock::new();
 fn release_needed(state: u8) -> bool { state == 1 }
 static HOOK: AtomicUsize = AtomicUsize::new(0);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
+static SUB_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static PREVIOUS_PROC: AtomicUsize = AtomicUsize::new(0);
+static BLOCKED_MESSAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // I use a reserved LPARAM bit to identify my own queued F6 release.
 const RELEASE_TAG: isize = 1 << 27;
 
@@ -62,7 +68,7 @@ unsafe extern "system" fn get_message(code: i32, wparam: usize, lparam: isize) -
             && is_f6(message.message, message.wparam)
         {
             if message.lparam & RELEASE_TAG != 0 {
-                message.lparam &= !RELEASE_TAG;
+                // The window procedure removes the marker before forwarding.
             } else {
                 // I discard other queued F6 messages for this window while my panel is open.
                 message.message = 0;
@@ -72,6 +78,39 @@ unsafe extern "system" fn get_message(code: i32, wparam: usize, lparam: isize) -
         }
     }
     CallNextHookEx(null_mut(), code, wparam, lparam)
+}
+
+unsafe extern "system" fn guarded_window_proc(window: H, msg: u32, wp: usize, lp: isize) -> isize {
+    let previous = PREVIOUS_PROC.load(Ordering::Acquire) as isize;
+    let mut forwarded = lp;
+    if is_f6(msg, wp) {
+        if lp & RELEASE_TAG != 0 {
+            forwarded &= !RELEASE_TAG;
+        } else if crate::OPEN.load(Ordering::Acquire) {
+            BLOCKED_MESSAGES.fetch_add(1, Ordering::Relaxed);
+            return 0;
+        }
+    }
+    CallWindowProcW(previous, window, msg, wp, forwarded)
+}
+
+// Keep the subclass installed in pass-through mode after closing the panel.
+// Removing it out of order could overwrite another mod's subclass.
+unsafe fn ensure_window_guard(window: H) -> bool {
+    let current = SUB_WINDOW.load(Ordering::Acquire);
+    if current == window as usize { return true; }
+    if current != 0 { return false; }
+    let previous = GetWindowLongPtrW(window, -4);
+    if previous == 0 { return false; }
+    PREVIOUS_PROC.store(previous as usize, Ordering::Release);
+    let replaced = SetWindowLongPtrW(window, -4, guarded_window_proc as *const () as isize);
+    if replaced == 0 { PREVIOUS_PROC.store(0, Ordering::Release); return false; }
+    SUB_WINDOW.store(window as usize, Ordering::Release);
+    true
+}
+
+pub fn take_blocked_messages() -> u64 {
+    BLOCKED_MESSAGES.swap(0, Ordering::Relaxed)
 }
 
 pub unsafe fn stop_guard() {
@@ -94,6 +133,7 @@ pub unsafe fn sync_guard(open: bool, module: H) -> bool {
         stop_guard();
         return false;
     }
+    let subclass_ready = ensure_window_guard(window);
     if WINDOW.load(Ordering::Acquire) == window as usize && HOOK.load(Ordering::Acquire) != 0 {
         return true;
     }
@@ -105,7 +145,7 @@ pub unsafe fn sync_guard(open: bool, module: H) -> bool {
         false
     } else {
         HOOK.store(hook as usize, Ordering::Release);
-        true
+        subclass_ready
     }
 }
 

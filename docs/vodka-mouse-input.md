@@ -92,3 +92,9 @@ My latest test showed F6 visible again, with camera movement, and F6 could also 
 I also filter F6 from the supported VODKA asynchronous key and raw keyboard paths while JaviMap is open. The queued opening release still uses its marked window message. Other input paths can bypass these hooks. I require the matching JaviMap and TrueKeys builds for the new signal. Without TrueKeys, JaviMap continues on its existing path.
 
 I tested packet filtering and rebuilt both projects. I still need to verify camera stability and cursor ownership in game with both cursor modes.
+
+### Direct F6 message guard
+
+I added a window-procedure guard for direct F6 messages while the panel is open. I forward my marked release and leave other messages alone. The subclass stays in the chain in pass-through mode after closing the panel so I do not overwrite another mod's subclass. I log blocked direct messages. The bounded state-release fallback remains available for input paths that bypass the window procedure.
+
+I still need to test whether this removes the visible flash and whether other mods preserve their window behavior.
