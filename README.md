@@ -8,24 +8,24 @@ JaviMap puts the full community map into the game: 5,246 spots across 69 categor
 
 ## Download / 下载
 
-- **GitHub Release (recommended)**: https://github.com/ctform/JaviMap/releases/tag/v0.8.0
+- **GitHub Release (recommended)**: https://github.com/ctform/JaviMap/releases/tag/v0.8.1
 - **Official guide / AI one-click install**: https://javimap.app.workbuddy.host/?sharecode=EHDGGNS66O
 - **Mod listing**: https://gta6-mods.io/mods/javimap-built-in-map-assistant-5-199-spots-gps-waypoints-en
-- Archive: `javimap-v0.8.0.zip`
+- Archive: `javimap-v0.8.1.zip`
 
 ### AI one-click install
 
 Paste this into any AI agent that can operate files on your PC:
 
-> 请帮我安装 GTA6 内置地图（JaviMap v0.8.0）：下载并解压
-> https://github.com/ctform/JaviMap/releases/download/v0.8.0/javimap-v0.8.0.zip
+> 请帮我安装 GTA6 内置地图（JaviMap v0.8.1）：下载并解压
+> https://github.com/ctform/JaviMap/releases/download/v0.8.1/javimap-v0.8.1.zip
 > 然后读取包里的 `AI_INSTALL.md`，严格按它合并到我的 GTA 游戏 mods 目录，保留已有 `progress.json`。找不到目录或下载失败就先问我，不要猜。
 
 ## Supported launchers / 支持的启动器
 
 | Launcher family | Input backend | Status |
 | --- | --- | --- |
-| **LMB / LarpMoreBetter** (ViceHook 0.31.0+) | `relay` (default `auto`) — bundled `javimap-raw-reader.exe` + input filter; while the panel is open the ASI temporarily detaches larp's own `larpRawMouseSink` raw-mouse registration and re-registers it on close | Tested in LMB; camera isolation without stealing game/larp mouse input |
+| **LMB / LarpMoreBetter** (ViceHook 0.31.0+) | `relay` (default `auto`) — bundled `javimap-raw-reader.exe` for the panel cursor; while the panel is open the ASI filters mouse packets out of the game's `GetRawInputData` reads (never unregistering raw input), so camera isolation works without disturbing keyboard mappings | Tested in LMB; camera isolation without stealing game/larp mouse input |
 | **VODKA** original (`vodka.exe`) | `relay` | VODKA mouse work contributed by Xurkon; tested in VODKA |
 | **Vodka Continued** (`vodka-continued.exe`, v1.1.2) | `relay` | Tested locally: cursor, clicks, wheel and camera isolation |
 | **VODKA Legacy** (`vodka-legacy.exe`) | `relay` | Recognized automatically; best-effort |
@@ -45,9 +45,13 @@ The file is re-read every 500 ms. Changes appear in `ViceHook.log` as `JaviMap i
 - VODKA's automatic **F6 cursor release** depends on a build-specific signature. If the signature is unavailable, JaviMap logs `state signature unavailable`; mouse isolation still works, but press F6 manually if needed.
 - Stock TrueKeys may still own the cursor/camera. The optional TrueKeys 0.6.2 cooperation patch is documented in [docs/vodka-mouse-input.md](docs/vodka-mouse-input.md).
 
+## Bugfix in v0.8.1 / v0.8.1 修复说明
+
+- **LMB 鼠标视角隔离与切人冲突修复 / LMB camera isolation & character-switch fix**: In v0.8.0 on LMB/larp_hle, `larp_isolate` detached and re-registered process-wide mouse raw input (`RIDEV_REMOVE` / `RIDEV_INPUTSINK`) whenever the panel opened or closed, which broke larp's keyboard/mouse mapping (holding Right no longer opened the character switch wheel and switch popups could appear unexpectedly). v0.8.1 removes that registration churn: the panel cursor still comes from the separate `javimap-raw-reader.exe`, and while the panel is open the ASI only filters `RIM_TYPEMOUSE` packets from the game executable's `GetRawInputData` calls (keyboard input and all other reads pass through untouched). VODKA behavior is unchanged.
+
 ## What's new in v0.8.0 / v0.8.0 更新内容
 
-- **Mouse input rework / 鼠标输入重做** — `auto` now always uses the external `javimap-raw-reader.exe` (relay) on every host, never registering raw input in the game process; on LMB/larp_hle the panel also detaches and re-registers larp's `larpRawMouseSink` while open so camera isolation works without breaking game mouse input. Lower cursor latency: reader waits on `MsgWaitForMultipleObjects` (no timer-granularity sleep) and relay coalesces motion at 2 ms.
+- **Mouse input rework / 鼠标输入重做** — `auto` now always uses the external `javimap-raw-reader.exe` (relay) on every host, never registering raw input in the game process; on LMB/larp_hle the panel also filters mouse reads in-game (refined in v0.8.1) so camera isolation works without resetting larp mouse registration. Lower cursor latency: reader waits on `MsgWaitForMultipleObjects` (no timer-granularity sleep) and relay coalesces motion at 2 ms.
 
 1. **Controller on-screen keyboard / 手柄虚拟键盘** — `X` opens search with a QWERTY + digits keyboard in the right card; D-Pad/sticks move, `A` types, pinyin candidates on a row above (`LB/RB` switch), `B` finishes. Keyboard `F` keeps the old typing flow.
 2. **Nearby Radar / 附近雷达** — now the **second tab, right after Overview**. Two-column page like the category lists: left compact radar card (10 nearest spots by straight-line distance, refresh, collapsible category filters — 4 buckets 2×2 + yellow loot boxes / SCOOP containers, on by default off for the boxes), right the same detail card as other entries (photo/map, tags, coordinates, nearby landmark, scrollable text, set-waypoint / mark-done buttons). A **Include done / 包含已完成** switch sits next to the page title (independent, off by default). Confirm gestures: tap `A` once = set destination, tap `A` again on the same item = clear it (stays on the radar), hold `A` ~0.5 s / `Space` = mark done, `Y` = open its category page (footer hint 「跳转详情页」; the detail card's 设为目的地/取消目的地 button does the same). Closing the panel on the radar page and reopening returns to the radar page instead of jumping to the item's list page. The old random roll is a small 「抽一个」 button at the top right; keyboard `R` still rolls.

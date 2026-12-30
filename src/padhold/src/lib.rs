@@ -446,15 +446,24 @@ unsafe fn script_main_impl() {
             } else {
                 log_line(Some(log), "gta6-map-pad-hold: panel hold OFF");
             }
-            // 非 VODKA 宿主（LMB / larp_hle）：面板打开时把鼠标原始输入从 larp 的 sink 上摘掉，关闭时挂回
+            // 非 VODKA 宿主（LMB / larp_hle）：面板开着时只拦截 larpRawMouseSink 收到的鼠标 WM_INPUT，
+            // 不调用 RIDEV_REMOVE（避免重置 larp 键鼠注册引发键盘映射/换人异常）；关闭时恢复放行。
             if !host.is_vodka() {
-                let r = raw_mouse::larp_isolate(open);
-                if r == 1 {
-                    log_line(Some(log), "JaviMap larp mouse: raw input detached from larpRawMouseSink while panel open");
-                } else if r == 2 {
-                    log_line(Some(log), "JaviMap larp mouse: raw input reattached to larpRawMouseSink");
-                } else if r == -1 && open {
-                    log_line(Some(log), "JaviMap larp mouse: larpRawMouseSink not found (no isolation, mouse keeps reaching the game)");
+                let (code, blocked) = raw_mouse::larp_isolate(open);
+                if code == 1 {
+                    log_line(Some(log), &format!(
+                        "JaviMap larp mouse: sink WndProc hooked (mouse WM_INPUT blocked; prev blocked={})",
+                        blocked
+                    ));
+                } else if code == 2 {
+                    log_line(Some(log), &format!(
+                        "JaviMap larp mouse: sink WndProc pass-through restored (total blocked={})",
+                        blocked
+                    ));
+                } else if code == -1 && open {
+                    log_line(Some(log), "JaviMap larp mouse: larpRawMouseSink not found (no mouse isolation)");
+                } else if code == -2 && open {
+                    log_line(Some(log), "JaviMap larp mouse: larpRawMouseSink WndProc hook failed");
                 }
             }
         }
@@ -499,7 +508,7 @@ mod owner_tests {
 unsafe extern "C" fn on_unload() {
     release_input_owner();
     raw_relay::stop();
-    raw_mouse::larp_isolate(false);
+    raw_mouse::larp_unisolate_unload();
     raw_mouse::stop();
     vodka_keys::stop_guard();
     truekeys_panel::set(false);

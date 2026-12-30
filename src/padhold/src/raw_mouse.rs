@@ -8,7 +8,7 @@
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 type Hwnd = *mut c_void;
@@ -254,53 +254,190 @@ pub fn start(emit_event: usize, log_line: usize) {
         });
 }
 
-// ---- LMB / larp_hle：面板打开期间把鼠标原始输入从 larp 的 sink 窗口上摘下来，关闭时再挂回去 ----
-// larp_hle 用类名 "larpRawMouseSink" 的 HWND_MESSAGE 窗口注册 RIDEV_INPUTSINK 读鼠标（视角/按键）。
-// Windows 同一进程同一设备类只认一个注册窗口；面板打开时用 RIDEV_REMOVE 摘掉进程的鼠标注册，
-// larp 收不到原始鼠标（视角不动、点击不触发）；关闭时用 larp 的 sink 窗口重新注册 RIDEV_INPUTSINK。
-const HWND_MESSAGE: Hwnd = -3isize as Hwnd;
-static LARP_STOLEN: AtomicBool = AtomicBool::new(false);
+// ---- LMB / larp_hle：面板开着时在游戏进程内拦截 GetRawInputData 的鼠标包（不碰 RIDEV_REMOVE） ----
+//
+// 为什么不用前两种方案：
+// - 0.8.0 原版 larp_isolate 用 RIDEV_REMOVE 摘掉整个进程的鼠标注册，会重置 larp 键鼠状态引发切人 bug；
+// - 子类化 larpRawMouseSink / sgaWindowClass 的 WndProc 拦 WM_INPUT 也无效（实测计数 total blocked=0）：
+//   larp 有“专用高优先级 Raw Input 线程”，通过消息循环/直接调用 GetRawInputData 读取原始输入缓冲，
+//   鼠标输入不走窗口过程的 WM_INPUT 派发。
+//
+// 本方案：钩主程序 larp-znver5.exe 导入表（IAT）里的 GetRawInputData：
+// - 面板开着时，凡是我们调用原函数后检查到 dwType == RIM_TYPEMOUSE（鼠标原始包），就返回读取失败
+//   （UINT_MAX），larp 的游戏镜头线程读不到任何鼠标移动，视角完全不转；
+// - 键盘包（dwType == RIM_TYPEKEYBOARD）和其他包原封不动返回，键盘/切人逻辑完全不受影响；
+// - 面板外部的 javimap-raw-reader.exe 是独立进程，读鼠标不经过游戏进程的这个 IAT，所以地图面板鼠标照常动；
+// - 面板关闭时立即恢复所有 IAT 指针为原地址，不残留拦截。不调用任何 RegisterRawInputDevices。
 
-#[link(name = "user32")]
+
+static IAT_ORIG_RAW_DATA: AtomicUsize = AtomicUsize::new(0);
+static IAT_HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static IAT_HOOK_FAILED: AtomicBool = AtomicBool::new(false);
+static BLOCKED_RAW_PACKETS: AtomicU64 = AtomicU64::new(0);
+static IAT_SLOTS: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+static IAT_SLOT_N: AtomicUsize = AtomicUsize::new(0);
+
+type GetRawInputDataFn = unsafe extern "system" fn(usize, u32, *mut u8, *mut u32, u32) -> u32;
+
+#[link(name = "kernel32")]
 extern "system" {
-    fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn VirtualProtect(addr: *mut c_void, size: usize, new_prot: u32, old_prot: *mut u32) -> i32;
 }
 
-fn larp_sink_hwnd() -> Hwnd {
-    let cls: Vec<u16> = "larpRawMouseSink".encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe { FindWindowExW(HWND_MESSAGE, null_mut(), cls.as_ptr(), null_mut()) }
-}
+const RID_INPUT_CMD: u32 = 0x1000_0003;
+const RIM_TYPEMOUSE_VAL: u32 = 0;
+const PAGE_READWRITE_PROT: u32 = 0x04;
 
-fn own_process_window(hwnd: Hwnd) -> bool {
-    if hwnd.is_null() { return false; }
-    unsafe {
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        pid == GetCurrentProcessId()
-    }
-}
-
-/// 1 = 摘掉了 larp 的鼠标注册；2 = 已挂回 larp sink；0 = 没动；-1 = 找不到 larp sink（没摘）
-pub fn larp_isolate(open: bool) -> i32 {
-    unsafe {
-        if open {
-            if LARP_STOLEN.load(Ordering::Acquire) { return 0; }
-            if larp_sink_hwnd().is_null() { return -1; }   // 没有 larp sink：不摘，免得关面板后挂不回去
-            let dev = RawInputDevice { usage_page: 1, usage: 2, flags: RIDEV_REMOVE, hwnd: null_mut() };
-            if RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RawInputDevice>() as u32) == 0 { return 0; }
-            LARP_STOLEN.store(true, Ordering::Release);
-            1
-        } else {
-            if !LARP_STOLEN.swap(false, Ordering::AcqRel) { return 0; }
-            let mut hwnd = larp_sink_hwnd();
-            if hwnd.is_null() {
-                // 兜底：larp 降级成在标题窗口上注册时，挂回前台窗口（属于本进程才算）
-                let fg = GetForegroundWindow();
-                if own_process_window(fg) { hwnd = fg; }
+unsafe extern "system" fn filtered_get_raw_input_data(
+    h_raw: usize,
+    cmd: u32,
+    data: *mut u8,
+    size: *mut u32,
+    hdr: u32,
+) -> u32 {
+    let orig: GetRawInputDataFn = std::mem::transmute(IAT_ORIG_RAW_DATA.load(Ordering::Acquire));
+    let ret = orig(h_raw, cmd, data, size, hdr);
+    if IAT_HOOK_ACTIVE.load(Ordering::Acquire) && crate::OPEN.load(Ordering::Relaxed) {
+        // Check the packet type from the bytes we just read (only when data buffer is full and big enough)
+        if cmd == RID_INPUT_CMD && !data.is_null() && ret != u32::MAX && ret >= 4 && !size.is_null() {
+            let dtype = u32::from_le_bytes([
+                std::ptr::read_volatile(data),
+                std::ptr::read_volatile(data.add(1)),
+                std::ptr::read_volatile(data.add(2)),
+                std::ptr::read_volatile(data.add(3)),
+            ]);
+            if dtype == RIM_TYPEMOUSE_VAL {
+                BLOCKED_RAW_PACKETS.fetch_add(1, Ordering::Relaxed);
+                return u32::MAX;
             }
-            if hwnd.is_null() { return 0; }
-            let dev = RawInputDevice { usage_page: 1, usage: 2, flags: RIDEV_INPUTSINK, hwnd };
-            if RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RawInputDevice>() as u32) != 0 { 2 } else { 0 }
         }
     }
+    ret
+}
+
+unsafe fn write_iat_slot(slot_addr: usize, new_val: usize) -> bool {
+    if slot_addr == 0 {
+        return false;
+    }
+    let mut old_prot = 0u32;
+    if VirtualProtect(slot_addr as *mut c_void, 8, PAGE_READWRITE_PROT, &mut old_prot) == 0 {
+        return false;
+    }
+    std::ptr::write_volatile(slot_addr as *mut usize, new_val);
+    let mut dummy = 0u32;
+    VirtualProtect(slot_addr as *mut c_void, 8, old_prot, &mut dummy);
+    true
+}
+
+unsafe fn find_rawdata_iat_slots() {
+    if IAT_ORIG_RAW_DATA.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    let target_addr = GetRawInputData as *const () as usize;
+    IAT_ORIG_RAW_DATA.store(target_addr, Ordering::Release);
+    let base = GetModuleHandleW(null_mut() as *const u16) as usize;
+    if base == 0 {
+        IAT_HOOK_FAILED.store(true, Ordering::Release);
+        return;
+    }
+    if std::ptr::read_unaligned(base as *const u16) != 0x5A4D {
+        IAT_HOOK_FAILED.store(true, Ordering::Release);
+        return;
+    }
+    let e_lfanew = std::ptr::read_unaligned((base + 0x3C) as *const i32) as usize;
+    if e_lfanew == 0 || e_lfanew > 0x100000 {
+        IAT_HOOK_FAILED.store(true, Ordering::Release);
+        return;
+    }
+    let nt = base + e_lfanew;
+    if std::ptr::read_unaligned(nt as *const u32) != 0x4550 {
+        IAT_HOOK_FAILED.store(true, Ordering::Release);
+        return;
+    }
+    let opt = nt + 24;
+    let magic = std::ptr::read_unaligned(opt as *const u16);
+    if magic != 0x20B {
+        IAT_HOOK_FAILED.store(true, Ordering::Release);
+        return;
+    }
+    let imp_rva = std::ptr::read_unaligned((opt + 112 + 8) as *const u32) as usize;
+    if imp_rva == 0 {
+        IAT_HOOK_FAILED.store(true, Ordering::Release);
+        return;
+    }
+
+    let mut count = 0usize;
+    let mut d = 0usize;
+    loop {
+        let desc = base + imp_rva + d * 20;
+        let oft = std::ptr::read_unaligned(desc as *const u32) as usize;
+        let name_rva = std::ptr::read_unaligned((desc + 12) as *const u32) as usize;
+        let ft = std::ptr::read_unaligned((desc + 16) as *const u32) as usize;
+        if name_rva == 0 && ft == 0 {
+            break;
+        }
+        let lookup_rva = if oft != 0 { oft } else { ft };
+        let mut i = 0usize;
+        loop {
+            let val = std::ptr::read_unaligned((base + lookup_rva + i * 8) as *const u64);
+            if val == 0 {
+                break;
+            }
+            let slot = base + ft + i * 8;
+            if (slot as *const usize).read_volatile() == target_addr && count < IAT_SLOTS.len() {
+                IAT_SLOTS[count].store(slot, Ordering::Release);
+                count += 1;
+            }
+            i += 1;
+        }
+        d += 1;
+    }
+    IAT_SLOT_N.store(count, Ordering::Release);
+}
+
+fn apply_gate(enable: bool) -> bool {
+    unsafe {
+        find_rawdata_iat_slots();
+        let orig = IAT_ORIG_RAW_DATA.load(Ordering::Acquire);
+        let n = IAT_SLOT_N.load(Ordering::Acquire);
+        if orig == 0 || n == 0 {
+            return false;
+        }
+        let target = if enable { filtered_get_raw_input_data as *const () as usize } else { orig };
+        let mut all_ok = true;
+        for i in 0..n {
+            let slot = IAT_SLOTS[i].load(Ordering::Acquire);
+            if !write_iat_slot(slot, target) {
+                all_ok = false;
+            }
+        }
+        all_ok
+    }
+}
+
+/// Returns (code, blocked_total). Same code convention for lib.rs logging:
+///  1 = gate active; 2 = gate off (pass-through); -1 = already off/no-op; -2 = hook setup failed.
+pub fn larp_isolate(open: bool) -> (i32, u64) {
+    if open {
+        let ok = apply_gate(true);
+        if ok {
+            IAT_HOOK_ACTIVE.store(true, Ordering::Release);
+            (1, BLOCKED_RAW_PACKETS.load(Ordering::Relaxed))
+        } else {
+            IAT_HOOK_ACTIVE.store(false, Ordering::Release);
+            (-2, BLOCKED_RAW_PACKETS.load(Ordering::Relaxed))
+        }
+    } else {
+        let was = IAT_HOOK_ACTIVE.load(Ordering::Acquire);
+        IAT_HOOK_ACTIVE.store(false, Ordering::Release);
+        apply_gate(false);
+        if was { (2, BLOCKED_RAW_PACKETS.load(Ordering::Relaxed)) } else { (-1, BLOCKED_RAW_PACKETS.load(Ordering::Relaxed)) }
+    }
+}
+
+/// Plugin unload: always restore original GetRawInputData pointers.
+pub fn larp_unisolate_unload() {
+    IAT_HOOK_ACTIVE.store(false, Ordering::Release);
+    apply_gate(false);
 }
