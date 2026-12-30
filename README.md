@@ -76,12 +76,10 @@ The file is re-read every 500 ms. Changes appear in `ViceHook.log` as `JaviMap i
    - Search fixes for 斗牛/捷豹/Calique/水肺 and tag search; English ranking keeps `buck` → `Unique Buck` first.
 4. **Retains the v0.7.2 mission/vehicle audit**: Randy's full 17-car list, Moses 6-car chain vs bonus bike, Wyman's 15 parts, NoFlushers 10/15, 1010 murals, Kitty Litter Labs, and corrected Kenton set.
 
-![JaviMap home](screenshots/zh-home.png)
-![Chinese search](screenshots/zh-search.png)
-![Gun collection tags](screenshots/zh-gun-tags.png)
-![Hidden packages](screenshots/zh-hidden-packages.png)
-![Randy wish list](screenshots/zh-randy-wishlist.png)
-![English UI](screenshots/en-home.png)
+![Nearby Radar](screenshots/en-nearby-radar.jpg)
+![Controller on-screen keyboard](screenshots/en-controller-keyboard.jpg)
+![Distance sort and filter chips](screenshots/en-distance-sort.jpg)
+![Settings - auto-complete & scaling](screenshots/en-settings-v080.jpg)
 
 ## Highlights / 功能亮点
 
