@@ -8,7 +8,7 @@
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 type Hwnd = *mut c_void;
@@ -252,4 +252,55 @@ pub fn start(emit_event: usize, log_line: usize) {
             DestroyWindow(hwnd_raw);
             log(b"gta6-map-raw-mouse: stopped\0".as_ptr());
         });
+}
+
+// ---- LMB / larp_hle：面板打开期间把鼠标原始输入从 larp 的 sink 窗口上摘下来，关闭时再挂回去 ----
+// larp_hle 用类名 "larpRawMouseSink" 的 HWND_MESSAGE 窗口注册 RIDEV_INPUTSINK 读鼠标（视角/按键）。
+// Windows 同一进程同一设备类只认一个注册窗口；面板打开时用 RIDEV_REMOVE 摘掉进程的鼠标注册，
+// larp 收不到原始鼠标（视角不动、点击不触发）；关闭时用 larp 的 sink 窗口重新注册 RIDEV_INPUTSINK。
+const HWND_MESSAGE: Hwnd = -3isize as Hwnd;
+static LARP_STOLEN: AtomicBool = AtomicBool::new(false);
+
+#[link(name = "user32")]
+extern "system" {
+    fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
+}
+
+fn larp_sink_hwnd() -> Hwnd {
+    let cls: Vec<u16> = "larpRawMouseSink".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { FindWindowExW(HWND_MESSAGE, null_mut(), cls.as_ptr(), null_mut()) }
+}
+
+fn own_process_window(hwnd: Hwnd) -> bool {
+    if hwnd.is_null() { return false; }
+    unsafe {
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+
+/// 1 = 摘掉了 larp 的鼠标注册；2 = 已挂回 larp sink；0 = 没动；-1 = 找不到 larp sink（没摘）
+pub fn larp_isolate(open: bool) -> i32 {
+    unsafe {
+        if open {
+            if LARP_STOLEN.load(Ordering::Acquire) { return 0; }
+            if larp_sink_hwnd().is_null() { return -1; }   // 没有 larp sink：不摘，免得关面板后挂不回去
+            let dev = RawInputDevice { usage_page: 1, usage: 2, flags: RIDEV_REMOVE, hwnd: null_mut() };
+            if RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RawInputDevice>() as u32) == 0 { return 0; }
+            LARP_STOLEN.store(true, Ordering::Release);
+            1
+        } else {
+            if !LARP_STOLEN.swap(false, Ordering::AcqRel) { return 0; }
+            let mut hwnd = larp_sink_hwnd();
+            if hwnd.is_null() {
+                // 兜底：larp 降级成在标题窗口上注册时，挂回前台窗口（属于本进程才算）
+                let fg = GetForegroundWindow();
+                if own_process_window(fg) { hwnd = fg; }
+            }
+            if hwnd.is_null() { return 0; }
+            let dev = RawInputDevice { usage_page: 1, usage: 2, flags: RIDEV_INPUTSINK, hwnd };
+            if RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RawInputDevice>() as u32) != 0 { 2 } else { 0 }
+        }
+    }
 }

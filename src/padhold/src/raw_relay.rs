@@ -153,11 +153,11 @@ pub fn start(_: usize, emit_event: usize, log_line: usize) {
                 }
                 wheel = wheel.saturating_add(w);
             }
-            // Coalesce motion to roughly 250 Hz so the Lua event queue does not
-            // receive every raw mouse packet. Clicks bypass the interval.
+            // Coalesce motion to roughly 500 Hz (2 ms) so the cursor follows the mouse as closely as the
+            // Lua tick allows without flooding the event queue with every raw packet. Clicks bypass the interval.
             if need_emit
                 || clicked
-                || (packet.is_some() && last.elapsed() >= Duration::from_millis(4))
+                || (packet.is_some() && last.elapsed() >= Duration::from_millis(2))
                 || last.elapsed() >= Duration::from_millis(120)
             {
                 let json = format!(

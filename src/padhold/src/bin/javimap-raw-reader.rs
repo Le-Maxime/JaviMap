@@ -3,8 +3,6 @@ use std::{
     ffi::c_void,
     io::{self, Write},
     ptr::null_mut,
-    thread,
-    time::Duration,
 };
 type H = *mut c_void;
 #[repr(C)]
@@ -52,6 +50,7 @@ extern "system" {
     fn PeekMessageW(m: *mut Msg, h: H, a: u32, b: u32, flags: u32) -> i32;
     fn DefWindowProcW(h: H, m: u32, w: usize, l: isize) -> isize;
     fn GetRawInputData(h: usize, cmd: u32, data: *mut u8, size: *mut u32, header: u32) -> u32;
+    fn MsgWaitForMultipleObjects(n: u32, handles: *const H, wait_all: i32, ms: u32, wake_mask: u32) -> u32;
     fn GetForegroundWindow() -> H;
     fn GetWindowThreadProcessId(h: H, pid: *mut u32) -> u32;
     fn GetClientRect(h: H, r: *mut Rect) -> i32;
@@ -109,7 +108,9 @@ fn main() -> io::Result<()> {
                 break;
             }
             let mut msg: Msg = std::mem::zeroed();
-            while PeekMessageW(&mut msg, hwnd, 0, 0, 1) != 0 {
+            let mut drained = false;
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, 1) != 0 {
+                drained = true;
                 if msg.message == 0xff {
                     let fg = GetForegroundWindow();
                     let mut fgpid = 0;
@@ -160,7 +161,11 @@ fn main() -> io::Result<()> {
                 }
                 DefWindowProcW(msg.hwnd, msg.message, msg.wparam, msg.lparam);
             }
-            thread::sleep(Duration::from_millis(2));
+            if !drained {
+                // 没有待处理消息：等到下一条 WM_INPUT 或游戏进程退出（不再 sleep 轮询，鼠标位移零额外延迟）
+                let handles = [parent];
+                MsgWaitForMultipleObjects(1, handles.as_ptr(), 0, 0xFFFF_FFFF, 0x04FF);
+            }
         }
     }
     Ok(())

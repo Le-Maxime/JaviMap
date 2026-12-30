@@ -49,9 +49,9 @@ pub fn ensure_mode_file(dir: Option<&Path>) {
     if !path.exists() {
         let _ = std::fs::write(
             path,
-            "# auto: VODKA -> relay, other hosts -> legacy\n\
-             # legacy: in-process raw mouse (ViceHook/LMB)\n\
-             # relay: separate javimap-raw-reader.exe (VODKA)\n\
+            "# auto: always relay (separate javimap-raw-reader.exe; never registers raw input in the game process)\n\
+             # legacy: in-process raw mouse (can steal the game/larp_hle mouse registration; fallback only)\n\
+             # relay: separate javimap-raw-reader.exe\n\
              auto\n",
         );
     }
@@ -67,12 +67,13 @@ pub fn read_mode(dir: Option<&Path>) -> InputMode {
         .unwrap_or(InputMode::Auto)
 }
 
-pub fn resolve(mode: InputMode, is_vodka: bool) -> InputBackend {
+// auto 一律走 relay（独立 javimap-raw-reader.exe 进程读鼠标，不在游戏进程里注册原始输入）：
+// 这样不需要用户手动配 input_mode.txt —— VODKA 的导入过滤、LMB/larp_hle 自己的 Raw Input 线程都不会被抢注册。
+// legacy（进程内 raw mouse）会顶掉同进程里已有的鼠标注册（LMB 上表现为游戏读不到鼠标），只留作手动兜底。
+pub fn resolve(mode: InputMode, _is_vodka: bool) -> InputBackend {
     match mode {
         InputMode::Legacy => InputBackend::Legacy,
-        InputMode::Relay => InputBackend::Relay,
-        InputMode::Auto if is_vodka => InputBackend::Relay,
-        InputMode::Auto => InputBackend::Legacy,
+        InputMode::Relay | InputMode::Auto => InputBackend::Relay,
     }
 }
 
@@ -89,8 +90,9 @@ mod tests {
     }
 
     #[test]
-    fn resolves_auto_by_host() {
-        assert_eq!(resolve(InputMode::Auto, false), InputBackend::Legacy);
+    fn auto_always_uses_relay_on_every_host() {
+        // auto must never fall back to the in-process raw mouse (it steals LMB/larp_hle's raw input registration)
+        assert_eq!(resolve(InputMode::Auto, false), InputBackend::Relay);
         assert_eq!(resolve(InputMode::Auto, true), InputBackend::Relay);
         assert_eq!(resolve(InputMode::Legacy, true), InputBackend::Legacy);
         assert_eq!(resolve(InputMode::Relay, false), InputBackend::Relay);
