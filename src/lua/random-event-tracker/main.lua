@@ -3352,7 +3352,8 @@ local function draw_backdrop()
   vh.draw.rect(0, 0, 1, 1, 0x05030966)
   pcall(vh.draw.blur, P(0), Q(0), DX(DW), DY(DH), 0.010, 0x160B2AD8)
   grad(0, 0, DW, DH, C.BG1, C.BG2, false, 26, 0)
-  -- 地图纹理：淡网格 + 等高环
+  -- 地图纹理：淡网格 + 等高环（裁剪在面板范围内，避免装饰环/框超出窗口）
+  vh.draw.clip(P(0), Q(0), DX(DW), DY(DH))
   for gx = 96, 1100, 76 do solid(gx, 0, 1, DH, 0xFFFFFF08) end
   for gy = 70, 700, 70 do solid(0, gy, DW, 1, 0xFFFFFF07) end
   outline(760, -120, 360, 360, 0xFFFFFF10, 180, 1.2)
@@ -3360,6 +3361,7 @@ local function draw_backdrop()
   outline(60, 500, 200, 200, 0xFFFFFF0C, 40, 1.2)
   outline(-40, 420, 260, 260, 0xFFFFFF09, 48, 1.2)
   txt("VI", 946, 520, 210, 0xFFFFFF12, 0, FT.num)
+  vh.draw.clip()
   outline(0.6, 0.6, DW - 1.2, DH - 1.2, 0xFFFFFF3D, 26, 1.2)
   grad(30, 10, DW - 60, 2.4, C.OCEAN, C.ORANGE, true, 1.2, 0)
 end
