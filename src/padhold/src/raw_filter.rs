@@ -110,7 +110,7 @@ unsafe fn c_name<'a>(base: *const u8, rva: usize, limit: usize) -> Option<&'a [u
     let len = (0..max).find(|&i| *p.add(i) == 0)?;
     Some(std::slice::from_raw_parts(p, len))
 }
-fn blocking() -> bool {
+pub(crate) fn blocking() -> bool {
     READER_READY.load(Ordering::Acquire) && crate::OPEN.load(Ordering::Acquire)
 }
 
