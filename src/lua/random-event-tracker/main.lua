@@ -732,7 +732,7 @@ LOC.DIRS_EN = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 
 
 LOC.RU = {
-  ["随机事件"] = "Случайные события",
+  ["随机事件"] = "События",
   ["彩蛋"] = "Пасхалки",
   ["收集品"] = "Коллекция",
   ["可玩活动"] = "Активности",
@@ -766,12 +766,12 @@ LOC.RU = {
   ["当前目的地：%s"] = "Цель: %s",
   ["尚未设置目的地"] = "Цель не задана",
   ["已完成 %s / %s · %d%%"] = "Готово %s / %s · %d%%",
-  ["左键 点选 · 右键 返回 · PgUp / %s 开关"] = "ЛКМ выбор · ПКМ назад · PgUp / %s меню",
+  ["左键 点选 · 右键 返回 · PgUp / %s 开关"] = "ЛКМ/ПКМ · PgUp / %s",
   ["方向键"] = "Стрелки",
-  ["WASD/方向键"] = "WASD/Стрелки",
+  ["WASD/方向键"] = "WASD/↑↓",
   ["十字键"] = "Крестовина",
-  ["右摇杆"] = "Прав. стик",
-  ["十字键/右摇杆"] = "Крест./Пр.стик",
+  ["右摇杆"] = "Пр.стик",
+  ["十字键/右摇杆"] = "Крест.",
   ["菜单"] = "Меню",
   ["视图"] = "Вид",
   ["长按A"] = "Удерж. A",
@@ -784,7 +784,7 @@ LOC.RU = {
   ["空格"] = "Пробел",
   ["选择"] = "Выбор",
   ["进入"] = "Открыть",
-  ["切换标签"] = "Вкладки",
+  ["切换标签"] = "Вкл.",
   ["搜索"] = "Поиск",
   ["随机"] = "Случайное",
   ["收起"] = "Закрыть",
@@ -796,8 +796,8 @@ LOC.RU = {
   ["完成输入"] = "Готово",
   ["取消"] = "Отмена",
   ["粘贴中文"] = "Вставить текст",
-  ["设为目的地"] = "Метка GPS",
-  ["标记完成"] = "Выполнено",
+  ["设为目的地"] = "GPS",
+  ["标记完成"] = "Готово",
   ["筛选"] = "Фильтр",
   ["改关键词"] = "Изм. запрос",
   ["取消目的地"] = "Убрать метку",
@@ -948,8 +948,8 @@ LOC.RU = {
   ["目的地距离悬浮"] = "Дистанция до цели (HUD)",
   ["设目的地后，面板关着时在屏幕上方常驻显示名称和直线距离"] = "Показывать название и расстояние до цели сверху при закрытой панели",
   ["已到达"] = "Вы на месте",
-  ["滚动说明"] = "Прокрутка",
-  ["滚轮/PgDn"] = "Колесо/PgDn",
+  ["滚动说明"] = "Скролл",
+  ["滚轮/PgDn"] = "Колесо",
   ["最近搜索"] = "Недавний поиск",
   ["搜过的关键词会留在这里，下次一键重搜"] = "Ваши прошлые запросы сохраняются здесь для быстрого повтора",
   ["点一下或按数字 %s 重搜 · 手柄上下选中按 %s"] = "Нажмите %s для повтора · геймпад: Вверх/Вниз и %s",
@@ -1067,7 +1067,7 @@ LOC.GROUP_RU = {
   ["dive-gear"] = "Снаряжение для дайвинга",
   ["heli-fixed-spawn"] = "Фиксированный спавн вертолётов",
 }
-LOC.BUCKET_RU = { random = "Случайные события", egg = "Пасхалки", collectible = "Коллекция", activity = "Активности" }
+LOC.BUCKET_RU = { random = "События", egg = "Пасхалки", collectible = "Коллекция", activity = "Активности" }
 LOC.TAB_GLYPH_RU = { home = "О", random = "С", egg = "П", collectible = "К", activity = "А", pick = "Р", settings = "Н" }
 LOC.DIRS_RU = { "С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ" }
 
@@ -3604,6 +3604,9 @@ local function draw_footer()
     end
     if not dropped then break end
   end
+  while #hints > 0 and total(hints) > avail do
+    table.remove(hints)
+  end
   local x, y = X0, 696
   for i, h in ipairs(hints) do
     if i > 1 then x = x + 13 end
@@ -3703,7 +3706,7 @@ local function draw_bucket()
   txt(TF("上下选择分类 · %s 进入列表 · %s 返回", pl("a"), pl("b")), X1, 122, 11, C.TEXT3, 2, FT.reg)
 
   local x, y0, w, h, step = X0, 174, 470, 45, 49
-  vh.draw.clip(P(x), Q(y0), DX(w), DY(ROWS * step))
+  vh.draw.clip(P(x - 2), Q(y0 - 2), DX(w + 4), DY(ROWS * step + 4))
   for r = 1, ROWS do
     local idx = ui.bucket_scroll + r - 1
     local gslug = gs[idx]
@@ -4062,8 +4065,9 @@ local function draw_detail_card(t, dx, dy, dw, dh, mode)
   local head_w = has_img and (dw - 52 - iw - 18) or (dw - 52)
   local px = tx
   px = draw_pill(px, dy + 26, truncate(LOC.L_gname(g), is_en() and 20 or 40), 11, al(C.PINK, 0x3A), C.PINKS, 22)
-  if (not is_en()) and t.area and t.area ~= "" then
-    px = draw_pill(px, dy + 26, t.area, 11, al(C.TEAL, 0x20), C.TEAL, 22)
+  local area_lbl = LOC.L_area(t)
+  if area_lbl ~= "" then
+    px = draw_pill(px, dy + 26, truncate(area_lbl, 22), 11, al(C.TEAL, 0x20), C.TEAL, 22)
   end
   if t.tag and t.tag ~= "" then
     local tbg, tfg = tag_colors(t.tag)
@@ -4290,7 +4294,7 @@ local function draw_list(is_search)
     txt(et, x + 8, y0 + 30, 14, C.TEXT2, 0, FT.bold)
     txt(es, x + 8, y0 + 58, 11.5, C.TEXT3, 0, FT.reg)
   end
-  vh.draw.clip(P(x), Q(y0), DX(w), DY(ROWS * step))
+  vh.draw.clip(P(x - 2), Q(y0 - 2), DX(w + 4), DY(ROWS * step + 4))
   local chips_on = (not is_search) and (ui.chip_focus or 0) > 0
   for r = 1, ROWS do
     local idx = ui.list_scroll + r - 1
