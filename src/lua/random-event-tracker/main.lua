@@ -1328,6 +1328,10 @@ local function load_data()
       vh.log("data_ru.json loaded")
     end
   end
+  D.area_ru_of = {}
+  for _, t in ipairs(D.tasks) do
+    if t.area and t.area ~= "" and t.area_ru and t.area_ru ~= "" and not D.area_ru_of[t.area] then D.area_ru_of[t.area] = t.area_ru end
+  end
   D.area_en_of = {}
   for _, t in ipairs(D.tasks) do
     if t.area and t.area ~= "" and t.area_en and t.area_en ~= "" and not D.area_en_of[t.area] then D.area_en_of[t.area] = t.area_en end
@@ -3752,12 +3756,19 @@ local function draw_bucket()
     txt(TF("共 %s 个点位 · 已完成 %s（%d%%）", fmtnum(total), fmtnum(done), pct), dx + 26, dy + 62, 11.5, C.TEXT2, 0, FT.reg)
     local areas = D.top_areas[gi] or {}
     local disp_areas = areas
-    if is_en() and D.area_en_of then
+    if LOC.is_ru() then
+      disp_areas = {}
+      local n = 0
+      for _, a in ipairs(areas) do
+        local ra = (D.area_ru_of and D.area_ru_of[a]) or (D.area_en_of and D.area_en_of[a]) or (not LOC.has_cjk(a) and a or "")
+        if ra ~= "" then n = n + 1; disp_areas[n] = ra end
+      end
+    elseif is_en() and D.area_en_of then
       disp_areas = {}
       local n = 0
       for _, a in ipairs(areas) do local ea = D.area_en_of[a] or (not LOC.has_cjk(a) and a or ""); if ea ~= "" then n = n + 1; disp_areas[n] = ea end end
     end
-    local area_txt = #disp_areas > 0 and (T("主要分布：") .. table.concat(disp_areas, is_en() and ", " or "、")) or T("分布：全图各地")
+    local area_txt = #disp_areas > 0 and (T("主要分布：") .. table.concat(disp_areas, (is_en() or LOC.is_ru()) and ", " or "、")) or T("分布：全图各地")
     local y = dy + 86
     y = draw_para(area_txt, dx + 26, y, dw - 52, nil, 11.5, C.TEAL, FT.reg, 17) + 8
     solid(dx + 26, y, dw - 52, 1, 0xFFFFFF22)
@@ -3830,7 +3841,7 @@ local function draw_search_bar()
       txt(is_en() and "Ctrl+V paste · Enter done · Esc cancel" or T("Ctrl+V 粘贴中文 · 回车完成输入 · Esc 取消"), rx, 130, 10.5, C.TEXT3, 0, FT.reg)
     end
   else
-    txt(is_en() and ("Press F / " .. pl("x") .. " to edit query") or ("按 F 或手柄 " .. pl("x") .. " 修改关键词"), rx, 111, 12, C.PINKS, 0, FT.bold)
+    txt(is_en() and ("Press F / " .. pl("x") .. " to edit query") or (LOC.is_ru() and ("F / " .. pl("x") .. " — изменить запрос") or ("按 F 或手柄 " .. pl("x") .. " 修改关键词")), rx, 111, 12, C.PINKS, 0, FT.bold)
     txt(is_en() and "English name / keyword / Ctrl+V paste" or T("支持拼音选字 / Ctrl+V 粘贴中文 / 首字母 / 英文名"), rx, 130, 10.5, C.TEXT3, 0, FT.reg)
   end
   if q ~= "" then
@@ -4022,7 +4033,7 @@ function KB.draw(x, y, w, h)
   end
 
   txt(TF("按 %s 输入 · %s 退格 · %s 清空 · %s 完成", pl("a"), pl("x"), pl("y"), pl("b")), x + w / 2, ky0 + 5 * (kh + gap) + 14, 11.5, C.TEXT2, 1, FT.reg)
-  if not is_en() then
+  if not is_en() and not LOC.is_ru() then
     txt(TF("拼音候选：上键进候选行，左右选字，%s 上屏", pl("a")), x + w / 2, ky0 + 5 * (kh + gap) + 36, 11, C.TEXT3, 1, FT.reg)
   end
 end
@@ -4217,11 +4228,11 @@ local function draw_list(is_search)
     txt(title, X0, 116, 20, C.CHAMP, 0, FT.bold)
     txt(subtitle, X0, 148, 11.5, C.TEXT2, 0, FT.reg)
 
-    local fw, gap = is_en() and 74 or 62, 5
+    local fw, gap = LOC.is_ru() and 82 or (is_en() and 74 or 62), 5
     local fx = X1 - (#FILTERS * (fw + gap) - gap)
     -- 「按距离」开关：打开后本类列表按离玩家远近排，最近的在前
     local on_dist = (ui.list_sort == "dist")
-    local chw = is_en() and 88 or 62
+    local chw = LOC.is_ru() and 96 or (is_en() and 88 or 62)
     local chx = fx - gap - chw
     local chip_focus = (not is_search) and (ui.chip_focus or 0) or 0
     -- 芯片行左侧的常驻小提示：焦点还在列表里时告诉手柄玩家「←→ 排序/筛选」能操作芯片行
@@ -5608,7 +5619,7 @@ local function handle_search_keys()
     if kp("V") then paste_clipboard() end
     return
   end
-  if is_en() then
+  if is_en() or LOC.is_ru() then
     if kp("RETURN") then KB.off(); return end
     if kp("ESCAPE") then
       KB.off()
@@ -5779,6 +5790,7 @@ if data_ok then
   load_progress()
   compute_counts()
 end
+LOC.apply_fonts()
 chord_keys = load_chord()
 pcall(apply_destination)
 
