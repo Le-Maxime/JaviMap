@@ -303,7 +303,7 @@ unsafe fn script_main_impl() {
     let data_dir = dirs.as_ref().map(|(_, d)| d.clone());
     if let Some(d) = &data_dir {
         let langid = unsafe { GetUserDefaultUILanguage() };
-        let lang = match langid { 0x0804 | 0x0404 | 0x0C04 | 0x1404 | 0x1004 => "zh", _ => "en" };
+        let lang = match langid & 0x3FF { 0x04 => "zh", 0x19 => "ru", _ => "en" };
         let tmp = d.join("sys_lang.tmp");
         let out = d.join("sys_lang.txt");
         if std::fs::write(&tmp, lang.as_bytes()).is_ok() {

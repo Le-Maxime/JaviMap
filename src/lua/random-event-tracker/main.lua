@@ -81,8 +81,12 @@ local function ensure_fonts()
     if ok and type(id) == "number" then return id end
     return nil
   end
-  FT.reg = f("Microsoft YaHei UI", 400) or 0
-  FT.bold = f("Microsoft YaHei UI", 700) or 0
+  FT.reg_zh = f("Microsoft YaHei UI", 400) or 0
+  FT.bold_zh = f("Microsoft YaHei UI", 700) or 0
+  FT.reg_ru = f("Segoe UI", 400) or FT.reg_zh
+  FT.bold_ru = f("Segoe UI", 700) or FT.bold_zh
+  FT.reg = FT.reg_ru
+  FT.bold = FT.bold_ru
   FT.num = f("Bahnschrift", 600) or 2
 end
 
@@ -177,6 +181,8 @@ end
 
 local function cw(cp)
   if cp < 128 then return 0.56 end
+  if cp >= 0x0400 and cp <= 0x04FF then return 0.58 end
+  if cp == 0x00AB or cp == 0x00BB or cp == 0x2013 or cp == 0x2014 or cp == 0x2026 or cp == 0x00B7 then return 0.56 end
   return 1.0
 end
 
@@ -325,7 +331,25 @@ local S = {
   recent_search = {},
 }
 -- ================= 中英文界面语言（单表 LOC，避免顶层 local 超 200 上限） =================
-local LOC = { SYS_LANG = "zh", LANG_MODES = { "auto", "zh", "en" }, MISSING_ZH = {} }
+local LOC = { SYS_LANG = "zh", LANG_MODES = { "auto", "zh", "en", "ru" }, MISSING_ZH = {} }
+
+function LOC.utf8_lower(s)
+  if not s or s == "" then return "" end
+  local out = {}
+  local changed = false
+  for _, cp in utf8.codes(s) do
+    if cp >= 65 and cp <= 90 then
+      out[#out + 1] = utf8.char(cp + 32); changed = true
+    elseif cp >= 0x0410 and cp <= 0x042F then
+      out[#out + 1] = utf8.char(cp + 32); changed = true
+    elseif cp == 0x0401 then
+      out[#out + 1] = utf8.char(0x0451); changed = true
+    else
+      out[#out + 1] = utf8.char(cp)
+    end
+  end
+  return changed and table.concat(out) or s
+end
 
 function LOC.has_cjk(str)
   if not str then return false end
@@ -336,16 +360,34 @@ function LOC.refresh_sys_lang()
   local ok, raw = pcall(vh.read_file, "sys_lang.txt")
   if ok and type(raw) == "string" then
     raw = raw:gsub("%s+", ""):lower()
-    if raw == "zh" or raw == "en" then LOC.SYS_LANG = raw end
+    if raw == "zh" or raw == "en" or raw == "ru" then LOC.SYS_LANG = raw end
   end
 end
 LOC.refresh_sys_lang()
 
+function LOC.is_ru()
+  local m = S.lang_mode or "auto"
+  if m == "ru" then return true end
+  if m == "en" or m == "zh" then return false end
+  return LOC.SYS_LANG == "ru"
+end
+
 function LOC.is_en()
   local m = S.lang_mode or "auto"
   if m == "en" then return true end
-  if m == "zh" then return false end
-  return LOC.SYS_LANG ~= "zh"
+  if m == "zh" or m == "ru" then return false end
+  return LOC.SYS_LANG ~= "zh" and LOC.SYS_LANG ~= "ru"
+end
+
+function LOC.apply_fonts()
+  if not FT.done then return end
+  if LOC.is_ru() then
+    FT.reg = FT.reg_ru or FT.reg_zh or 0
+    FT.bold = FT.bold_ru or FT.bold_zh or 0
+  else
+    FT.reg = FT.reg_zh or 0
+    FT.bold = FT.bold_zh or 0
+  end
 end
 
 LOC.EN = {
@@ -688,8 +730,357 @@ LOC.BUCKET_EN = { random = "Random Events", egg = "Easter Eggs", collectible = "
 LOC.TAB_GLYPH_EN = { home = "H", random = "R", egg = "E", collectible = "C", activity = "A", pick = "N", settings = "S" }
 LOC.DIRS_EN = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 
+
+LOC.RU = {
+  ["随机事件"] = "Случайные события",
+  ["彩蛋"] = "Пасхалки",
+  ["收集品"] = "Коллекция",
+  ["可玩活动"] = "Активности",
+  ["路边偶遇、突发案件与限时插曲"] = "Встречи на дорогах и происшествия",
+  ["藏在角落里的神秘事件与彩蛋"] = "Скрытые тайны и секреты",
+  ["散落全图的收集物与独特物品"] = "Коллекционные и редкие предметы",
+  ["小游戏、竞速、跳伞与街头挑战"] = "Мини-игры, гонки и испытания",
+  ["事"] = "С",
+  ["蛋"] = "П",
+  ["集"] = "К",
+  ["玩"] = "А",
+  ["概览"] = "Обзор",
+  ["附近雷达"] = "Рядом",
+  ["设置"] = "Настройки",
+  ["首"] = "О",
+  ["近"] = "Р",
+  ["设"] = "Н",
+  ["全部"] = "Все",
+  ["未完成"] = "Не сделано",
+  ["已完成"] = "Готово",
+  ["已取消完成：%s"] = "Снята отметка: %s",
+  ["已标记完成：%s"] = "Отмечено выполненным: %s",
+  ["已取消目的地：%s"] = "Метка снята: %s",
+  ["已设目的地：%s"] = "Метка поставлена: %s",
+  ["没有可抽取的内容：都完成了"] = "Нечего выбрать — всё уже выполнено",
+  ["随机抽到：%s，已设目的地"] = "Выпало: %s — метка поставлена",
+  ["剪贴板没有可粘贴的文字，先在游戏外用输入法复制"] = "Буфер обмена пуст — скопируйте текст вне игры",
+  ["进度已重置"] = "Прогресс сброшен",
+  ["无法接管输入："] = "Не удалось перехватить ввод: ",
+  ["被其他菜单占用"] = "занято другим меню",
+  ["当前目的地：%s"] = "Цель: %s",
+  ["尚未设置目的地"] = "Цель не задана",
+  ["已完成 %s / %s · %d%%"] = "Готово %s / %s · %d%%",
+  ["左键 点选 · 右键 返回 · PgUp / %s 开关"] = "ЛКМ выбор · ПКМ назад · PgUp / %s меню",
+  ["方向键"] = "Стрелки",
+  ["WASD/方向键"] = "WASD/Стрелки",
+  ["十字键"] = "Крестовина",
+  ["右摇杆"] = "Прав. стик",
+  ["十字键/右摇杆"] = "Крест./Пр.стик",
+  ["菜单"] = "Меню",
+  ["视图"] = "Вид",
+  ["长按A"] = "Удерж. A",
+  ["长按×"] = "Удерж. ×",
+  ["长按B"] = "Удерж. B",
+  ["回车"] = "Enter",
+  ["回车/空格"] = "Enter/Пробел",
+  ["字母/数字"] = "A-Z/0-9",
+  ["1-5/空格"] = "1-5/Пробел",
+  ["空格"] = "Пробел",
+  ["选择"] = "Выбор",
+  ["进入"] = "Открыть",
+  ["切换标签"] = "Вкладки",
+  ["搜索"] = "Поиск",
+  ["随机"] = "Случайное",
+  ["收起"] = "Закрыть",
+  ["跳头尾"] = "В нач./конец",
+  ["返回"] = "Назад",
+  ["输入"] = "Ввод",
+  ["选字上屏"] = "Выбрать",
+  ["换候选"] = "Вариант",
+  ["完成输入"] = "Готово",
+  ["取消"] = "Отмена",
+  ["粘贴中文"] = "Вставить текст",
+  ["设为目的地"] = "Метка GPS",
+  ["标记完成"] = "Выполнено",
+  ["筛选"] = "Фильтр",
+  ["改关键词"] = "Изм. запрос",
+  ["取消目的地"] = "Убрать метку",
+  ["抽一个"] = "Случайная точка",
+  ["再抽一个"] = "Ещё раз",
+  ["包含已完成"] = "Включая готовые",
+  ["包含已完成：%s"] = "Включая готовые: %s",
+  ["切换/确认"] = "Переключить",
+  ["探索莱昂尼达"] = "Исследуй Леониду",
+  ["共 %s 个点位的内容索引：查位置、看说明、一键设为游戏目的地。"] = "База из %s точек: ищите места, читайте описания, ставьте GPS-метку в один клик.",
+  ["个点位"] = "точек",
+  ["已完成 %s / %s"] = "Готово %s / %s",
+  ["当前目的地"] = "Текущая цель",
+  ["附近："] = "Рядом: ",
+  ["已同步到地图"] = "Синхронизировано с картой",
+  ["在列表中对该条目再按一次 %s 可取消"] = "Нажмите %s ещё раз в списке, чтобы снять",
+  ["从顶部标签进入大类，选中条目后短按 %s 即可在游戏地图上设置导航点。"] = "Выберите вкладку сверху и нажмите %s на точке, чтобы поставить метку GPS.",
+  ["共 %s 个点位 · %d 类 · 已完成 %s"] = "%s точек · %d кат. · готово %s",
+  ["上下选择分类 · %s 进入列表 · %s 返回"] = "Вверх/Вниз выбор · %s открыть · %s назад",
+  ["共 %s 个点位"] = "%s точек",
+  ["已完成 %s"] = "Готово %s",
+  ["第 %d / %d 类"] = "Категория %d / %d",
+  ["共 %s 个点位 · 已完成 %s（%d%%）"] = "%s точек · готово %s (%d%%)",
+  ["主要分布："] = "Основные районы: ",
+  ["分布：全图各地"] = "По всей Леониде",
+  ["类说明"] = "О категории",
+  ["触发方式"] = "Как начать",
+  ["提示"] = "Советы",
+  ["背景"] = "Описание",
+  ["触发条件"] = "Условия",
+  ["补充"] = "Примечание",
+  ["按 %s 或回车进入本类列表，逐条查看并设为目的地。"] = "Нажмите %s или Enter, чтобы открыть список и ставить метки.",
+  ["到达图中标记的位置即可触发或拾取；具体条件以游戏内提示为准。"] = "Доберитесь до отмеченного места, чтобы активировать событие или забрать предмет.",
+  ["「%s」类内容，全图共 %d 个点位"] = "Категория «%s»: %d точек на карте",
+  ["搜"] = "П",
+  ["打拼音选字，或首字母 / 英文 / Ctrl+V 粘贴"] = "Введите запрос или вставьте текст (Ctrl+V)",
+  ["按 F 或 / 搜索 · 支持拼音选字与粘贴中文"] = "Нажмите F или / для поиска · работает Ctrl+V",
+  ["正在输入 · 实时筛选"] = "Ввод · живой поиск",
+  ["←→ 换候选 · 1-5 / 空格上屏 · 回车完成输入 · Esc 取消"] = "←→ вариант · 1-5/Пробел выбор · Enter готово",
+  ["Ctrl+V 粘贴中文 · 回车完成输入 · Esc 取消"] = "Ctrl+V вставить · Enter готово · Esc отмена",
+  ["按 %s 修改关键词"] = "Нажмите %s, чтобы изменить запрос",
+  ["支持拼音选字 / Ctrl+V 粘贴中文 / 首字母 / 英文名"] = "Русский / английский / Ctrl+V",
+  ["没有匹配结果"] = "Ничего не найдено",
+  ["找到 %d 条"] = "Найдено: %d",
+  ["（只显示前 200 条，继续输入可缩小范围）"] = " (показаны первые 200 — уточните запрос)",
+  ["没有对应候选，回车按拼音/首字母搜索"] = "Нет вариантов — нажмите Enter для поиска",
+  ["输入拼音选字，或 Ctrl+V 粘贴中文"] = "Введите запрос или вставьте текст (Ctrl+V)",
+  ["还没有搜索关键词"] = "Запрос пока пуст",
+  ["例：打 tejing 选 \"特警\"；Ctrl+V 粘贴中文；也可全拼/首字母/英文"] = "Можно искать на русском или английском; поддерживается Ctrl+V",
+  ["没有符合条件的条目"] = "Нет подходящих точек",
+  ["换个关键词或拼音再试。"] = "Попробуйте другой запрос.",
+  ["左右键切换筛选看看。"] = "Переключите фильтр стрелками Влево/Вправо.",
+  [" · 本类第 %s 个"] = " · #%s в категории",
+  ["列表"] = "Список",
+  ["第 %d / %d 条"] = "Точка %d / %d",
+  ["没有可显示的条目"] = "Нечего показать",
+  ["坐标 %.0f, %.0f"] = "Коорд. %.0f, %.0f",
+  ["位置示意"] = "Схема на карте",
+  ["位置示意图暂不可用，稍后自动重试"] = "Превью карты недоступно",
+  ["配图暂不可用，稍后自动重试"] = "Картинка недоступна, повтор позже",
+  ["位置图加载中…"] = "Загрузка карты…",
+  ["配图加载中…"] = "Загрузка фото…",
+  ["目的地"] = "Цель",
+  ["再按 %s 取消目的地"] = "%s Убрать метку",
+  [" 设为目的地"] = " Метка GPS",
+  ["已完成 · 长按 %s / 空格取消"] = "Готово · удерж. %s снять",
+  ["长按 %s / 空格 标记完成"] = "Удерж. %s / Пробел — готово",
+  ["显示偏好与进度管理"] = "Экран, язык и прогресс",
+  ["自己画黄点标记"] = "Жёлтый маркер на карте",
+  ["额外绘制一个带名称的黄色位置标记"] = "Дополнительно рисовать жёлтую метку с названием",
+  ["重置全部进度"] = "Сбросить весь прогресс",
+  ["清空完成记录和目的地，操作前会二次确认"] = "Очистить отметки и цель (с подтверждением)",
+  ["开"] = "ВКЛ",
+  ["关"] = "ВЫКЛ",
+  ["完成统计"] = "Прогресс",
+  ["总进度 %s / %s（%d%%）"] = "Всего %s / %s (%d%%)",
+  ["进度存在模组目录的 progress.json，和游戏存档无关；换设备前先备份这个文件。"] = "Хранится в progress.json в папке мода (не затрагивает сохранения игры).",
+  ["重置全部进度？"] = "Сбросить весь прогресс?",
+  ["会清空全部完成记录，并清除当前目的地。此操作不能撤销。"] = "Все отметки и текущая цель будут удалены. Это действие нельзя отменить.",
+  ["确认重置"] = "Сбросить",
+  [" 取消"] = " Отмена",
+  ["语言 / Language"] = "Язык / Language",
+  ["默认跟随系统语言，按 A 或左右键切换"] = "Нажмите A или Влево/Вправо для смены языка",
+  ["跟随系统"] = "Авто",
+  ["语言已设为：跟随系统"] = "Язык: Авто",
+  ["语言已设为：中文"] = "Язык: 中文",
+  ["语言已设为：English"] = "Язык: English",
+  ["语言已设为：Русский"] = "Язык: Русский",
+  ["手柄键盘"] = "Экранная клавиатура",
+  ["A 输入 · X 退格 · Y 清空 · B 完成"] = "A ввод · X стереть · Y очистить · B готово",
+  ["输入拼音，这里出候选字：上键进候选行，A 上屏"] = "Вводите буквы и цифры, A — подтвердить",
+  ["直接输入英文或数字，A 上屏"] = "Вводите буквы или цифры, A — ввод",
+  ["没有对应候选 · A 直接按拼音搜索"] = "Нажмите A для поиска",
+  ["退格"] = "Стереть",
+  ["清空"] = "Очистить",
+  ["完成"] = "Готово",
+  ["已清空搜索词"] = "Поиск очищен",
+  ["用手柄键盘打拼音选字，或直接输入英文 / 数字"] = "Используйте экранную клавиатуру для ввода",
+  ["按 %s 输入 · %s 退格 · %s 清空 · %s 完成"] = "%s ввод · %s стереть · %s очистить · %s готово",
+  ["拼音候选：上键进候选行，左右选字，%s 上屏"] = "Варианты: Вверх к списку, Влево/Вправо, %s выбор",
+  ["确认"] = "ОК",
+  ["刷新"] = "Обновить",
+  ["已刷新附近"] = "Список обновлён",
+  ["玩家位置 %.0f, %.0f"] = "Позиция игрока %.0f, %.0f",
+  [" · 符合条件 %d 个"] = " · подходит: %d",
+  ["拿不到玩家位置：进入游戏世界后按刷新"] = "Позиция недоступна — войдите в мир и нажмите Обновить",
+  ["附近没有符合条件的点位，多勾几个分类试试"] = "Рядом нет подходящих точек — отметьте больше категорий",
+  ["全图泛滥的箱子默认不找，免得刷屏"] = "Отключено по умолчанию — их очень много на карте",
+  ["按直线距离列出离你最近的 10 个点位；短按设/取消目的地，长按标记完成，按 Y 跳转详情页。"] = "10 ближайших точек по прямой; нажмите для метки, удерживайте для отметки, Y — описание.",
+  ["跳转详情页"] = "Подробнее",
+  ["已是目的地：%s"] = "Уже выбрано целью: %s",
+  ["已打开分类：%s"] = "Открыта категория: %s",
+  ["收起筛选"] = "Скрыть фильтры",
+  ["展开筛选"] = "Показать фильтры",
+  ["筛选已收起"] = "Фильтры скрыты",
+  ["筛选已展开"] = "Фильтры показаны",
+  ["筛选已收起 · 已选 %d 项"] = "Фильтры скрыты · выбрано %d",
+  ["到达自动标记完成"] = "Автоотметка по прибытии",
+  ["走近目的地 20 米内停留 %d 秒自动标完成，带进度和完成特效；怕路过被误标就保持关闭"] = "Если пробыть в 20 м от цели %d сек., точка отметится выполненной",
+  ["完成读秒时间"] = "Время удержания",
+  ["%d 秒"] = "%d сек.",
+  ["5 秒"] = "5 сек.",
+  ["60 秒"] = "60 сек.",
+  ["完成读秒时间：%d 秒"] = "Время удержания: %d сек.",
+  ["已到达，自动标记完成：%s"] = "Прибытие, отмечено готовым: %s",
+  ["界面缩放"] = "Масштаб интерфейса",
+  ["界面缩放：%d%%"] = "Масштаб UI: %d%%",
+  ["以屏幕中心为原点缩放面板（默认 100%）；被裁切或觉得太大时调小"] = "Масштаб панели от центра экрана (по умолч. 100%)",
+  ["宿主缩放系数"] = "Масштаб хоста (DPI)",
+  ["宿主缩放系数：%d%%"] = "Масштаб хоста: %d%%",
+  ["宿主叠层被 Windows 放大时选对应档位（VODKA 1.5× 选 150%）"] = "Компенсация DPI-масштабирования Windows (для VODKA 1.5× выберите 150%)",
+  ["微调"] = "Точная настройка",
+  ["缩放"] = "Масштаб",
+  ["离你 %s"] = "в %s от вас",
+  ["按距离"] = "По дистанции",
+  ["按距离排序"] = "Сортировка по расстоянию",
+  ["排序/筛选"] = "Сорт./фильтр",
+  ["筛选：%s"] = "Фильтр: %s",
+  ["未选中条目"] = "Точка не выбрана",
+  ["用方向键选择条目，这里会显示详情和配图"] = "Выберите точку — здесь появятся описание и фото",
+  ["共 %d 条"] = "%d точек",
+  ["关闭排序"] = "Без сортировки",
+  ["开启排序"] = "По дистанции",
+  ["回列表"] = "К списку",
+  ["已按距离排序：最近的在前"] = "Сортировка: сначала ближайшие",
+  ["恢复默认排序"] = "Обычный порядок",
+  ["拿不到玩家位置，暂时不能按距离排序"] = "Позиция игрока недоступна — сортировка невозможна",
+  ["目的地距离悬浮"] = "Дистанция до цели (HUD)",
+  ["设目的地后，面板关着时在屏幕上方常驻显示名称和直线距离"] = "Показывать название и расстояние до цели сверху при закрытой панели",
+  ["已到达"] = "Вы на месте",
+  ["滚动说明"] = "Прокрутка",
+  ["滚轮/PgDn"] = "Колесо/PgDn",
+  ["最近搜索"] = "Недавний поиск",
+  ["搜过的关键词会留在这里，下次一键重搜"] = "Ваши прошлые запросы сохраняются здесь для быстрого повтора",
+  ["点一下或按数字 %s 重搜 · 手柄上下选中按 %s"] = "Нажмите %s для повтора · геймпад: Вверх/Вниз и %s",
+}
+
+LOC.TAG_RU = {
+  ["野外拾取"] = "Находка",
+  ["枪店购买"] = "Оружейная",
+  ["帮派据点"] = "База банды",
+  ["特殊条件"] = "Особое условие",
+  ["任务获取"] = "Миссия",
+  ["杰森发型"] = "Причёска Джейсона",
+  ["杰森胡子"] = "Борода Джейсона",
+  ["露西娅发型"] = "Причёска Лусии",
+  ["露西娅妆容"] = "Макияж Лусии",
+  ["纹身"] = "Татуировка",
+  ["安保高"] = "Охрана: выс.",
+  ["安保中"] = "Охрана: сред.",
+  ["安保低"] = "Охрана: низ.",
+  ["哺乳"] = "Млекопитающее",
+  ["爬行"] = "Рептилия",
+  ["鸟类"] = "Птица",
+  ["直接开"] = "Можно сесть",
+  ["已上锁"] = "Заперто",
+  ["需克隆器"] = "Нужен клонатор",
+  ["固定车位"] = "Фикс. спавн",
+  ["刷街车型"] = "В трафике",
+  ["任务专属"] = "Машина миссии",
+  ["任务关联"] = "Бонус / доп.",
+  ["6辆汽车序列"] = "Цепочка 6 авто",
+  ["追加摩托委托"] = "Доп. байк",
+  ["不羁零件"] = "Деталь Transgressor",
+  ["利雅塔零件"] = "Деталь Riata",
+  ["曼巴零件"] = "Деталь Mamba",
+  ["组装零件"] = "Деталь сборки",
+  ["扫10个解锁"] = "Отсканировать 10",
+  ["1010委托"] = "Заказ 1010",
+  ["提前获取法"] = "Ранний спавн",
+  ["收藏自用参考"] = "Редкий вариант",
+  ["裸体派对"] = "Голая вечеринка",
+  ["固定机位"] = "Фикс. вертолёт",
+  ["装备补给"] = "Снаряжение",
+}
+
+LOC.GROUP_RU = {
+  ["random-event"] = "Случайные события",
+  ["easter-egg"] = "Пасхалки",
+  ["yellow-loot-box"] = "Жёлтые ящики с лутом",
+  ["scoop-container"] = "Контейнеры Scoop",
+  ["meteorite"] = "Метеориты",
+  ["safe"] = "Сейфы и коды",
+  ["unique-weapon"] = "Коллекция оружия",
+  ["cocaine-flamingo"] = "Кокаиновые фламинго",
+  ["magazine"] = "Журналы",
+  ["ahol-street-art"] = "Стрит-арт Ahol",
+  ["gold-doubloon"] = "Золотые дублоны",
+  ["style-magazine"] = "Стили из журналов",
+  ["kenton-treasure"] = "Сокровище Кентона",
+  ["rare-animal"] = "Редкие животные",
+  ["luxury-watch"] = "Элитные часы",
+  ["card-right-wing"] = "Карты · Right Wing",
+  ["card-nine1nine"] = "Карты · 919",
+  ["card-ed-comics"] = "Карты · Ed Comics",
+  ["card-jack-of-hearts"] = "Карты · Jack of Hearts",
+  ["card-legends-of-ratface"] = "Карты · Ratface Legends",
+  ["waink-curiosity"] = "Диковинки Waink",
+  ["underwater-discovery"] = "Подводные находки",
+  ["waink-landmark"] = "Достопримечательности Waink",
+  ["card-vice-city-club-de-futbol"] = "Карты · VC Futbol Club",
+  ["card-americas-next-top-hooker"] = "Карты · Top Hooker",
+  ["card-los-santos-corkers"] = "Карты · LS Corkers",
+  ["card-vice-city-narcos"] = "Карты · VC Narcos",
+  ["card-los-santos-panic"] = "Карты · LS Panic",
+  ["card-los-santos-pounders"] = "Карты · LS Pounders",
+  ["card-vice-city-manatees"] = "Карты · VC Manatees",
+  ["card-vice-city-flamingos"] = "Карты · VC Flamingos",
+  ["card-liberty-city-swingers"] = "Карты · LC Swingers",
+  ["card-liberty-city-wrath"] = "Карты · LC Wrath",
+  ["card-liberty-city-penetrators"] = "Карты · LC Penetrators",
+  ["souvenir-swimwear"] = "Сувениры и купальники",
+  ["waink-sculpture"] = "Скульптуры Waink",
+  ["kitty-litter-lab"] = "Лаборатории Kitty Litter",
+  ["card-delights"] = "Карты · Delights",
+  ["noflusher-tag"] = "Коды NoFlushers",
+  ["wyman-car"] = "Детали машин Уаймана",
+  ["other-animal"] = "Другие животные",
+  ["card-backyard-wrestling"] = "Карты · Backyard Wrestling",
+  ["unique-animal"] = "Уникальные животные",
+  ["book-swap"] = "Обмен книг",
+  ["playlist"] = "Уникальные плейлисты",
+  ["mural"] = "Муралы 1010",
+  ["peewee-billboard"] = "Билборды Peewee",
+  ["standout-vehicle"] = "Особый транспорт",
+  ["under-the-bridge"] = "Под мостом",
+  ["stunt-jump"] = "Каскадёрские прыжки",
+  ["basketball"] = "Баскетбольные кольца",
+  ["race"] = "Гонки",
+  ["drone-race"] = "Гонки дронов",
+  ["knife-flight"] = "Полёты на ноже",
+  ["gang-operation"] = "Базы банд",
+  ["smash-n-grab"] = "Ограбления Smash & Grab",
+  ["fishing"] = "Места для рыбалки",
+  ["arcade"] = "Игровые автоматы",
+  ["base-jump"] = "Бейсджампинг",
+  ["pool"] = "Бильярдные столы",
+  ["shooting-range"] = "Тиры",
+  ["vehicle-request-randy"] = "Заказы авто Рэнди",
+  ["meditation"] = "Места для медитации",
+  ["vehicle-request-moses"] = "Заказы авто Мозеса",
+  ["golf"] = "Поля для гольфа",
+  ["hidden-package"] = "Скрытые посылки",
+  ["message-bottle"] = "Письма в бутылках",
+  ["drug-delivery"] = "Доставка наркотиков",
+  ["gang-hideout"] = "Укрытия банд",
+  ["dive-gear"] = "Снаряжение для дайвинга",
+  ["heli-fixed-spawn"] = "Фиксированный спавн вертолётов",
+}
+LOC.BUCKET_RU = { random = "Случайные события", egg = "Пасхалки", collectible = "Коллекция", activity = "Активности" }
+LOC.TAB_GLYPH_RU = { home = "О", random = "С", egg = "П", collectible = "К", activity = "А", pick = "Р", settings = "Н" }
+LOC.DIRS_RU = { "С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ" }
+
 function LOC.T(s0)
   if not s0 then return s0 end
+  if LOC.is_ru() then
+    local v = LOC.RU[s0]
+    if v then return v end
+    if string.sub(s0, 1, 6) == "长按" then return "Удерж. " .. string.sub(s0, 7) end
+    local ve = LOC.EN[s0]
+    if ve then return ve end
+    return s0
+  end
   if not LOC.is_en() then return s0 end
   local v = LOC.EN[s0]
   if v then return v end
@@ -704,12 +1095,22 @@ end
 
 function LOC.L_tname(t)
   if not t then return "" end
+  if LOC.is_ru() then
+    if t.name_ru and t.name_ru ~= "" then return t.name_ru end
+    if t.en and t.en ~= "" then return t.en end
+  end
   if LOC.is_en() and t.en and t.en ~= "" then return t.en end
   return t.name or ""
 end
 
 function LOC.L_area(t)
   if not t then return "" end
+  if LOC.is_ru() then
+    if t.area_ru and t.area_ru ~= "" then return t.area_ru end
+    if t.area_en and t.area_en ~= "" then return t.area_en end
+    if t.area and not LOC.has_cjk(t.area) then return t.area end
+    return ""
+  end
   if LOC.is_en() then
     if t.area_en and t.area_en ~= "" then return t.area_en end
     if t.area and not LOC.has_cjk(t.area) then return t.area end
@@ -720,6 +1121,11 @@ end
 
 function LOC.L_gname(g)
   if not g then return "" end
+  if LOC.is_ru() then
+    local r = LOC.GROUP_RU[g.slug]
+    if r then return r end
+    if g.name_en and g.name_en ~= "" then return g.name_en end
+  end
   if LOC.is_en() then
     if g.name_en and g.name_en ~= "" then return g.name_en end
     local e = LOC.GROUP_EN[g.slug]
@@ -730,17 +1136,25 @@ end
 
 function LOC.L_bname(b)
   if not b then return "" end
+  if LOC.is_ru() and LOC.BUCKET_RU[b.slug] then return LOC.BUCKET_RU[b.slug] end
   if LOC.is_en() and LOC.BUCKET_EN[b.slug] then return LOC.BUCKET_EN[b.slug] end
   return b.name or b.slug or ""
 end
 
 function LOC.tag_txt(tag)
+  if LOC.is_ru() and tag then return LOC.TAG_RU[tag] or LOC.TAG_EN[tag] or tag end
   if LOC.is_en() and tag then return LOC.TAG_EN[tag] or tag end
   return tag or ""
 end
 
 function LOC.gfield(guide, key)
   if not guide then return "" end
+  if LOC.is_ru() then
+    local rv = guide[key .. "_ru"]
+    if rv and rv ~= "" then return rv end
+    local ev = guide[key .. "_en"]
+    if ev and ev ~= "" then return ev end
+  end
   if LOC.is_en() then
     local ev = guide[key .. "_en"]
     if ev and ev ~= "" then return ev end
@@ -749,6 +1163,7 @@ function LOC.gfield(guide, key)
 end
 
 local T, TF, is_en = LOC.T, LOC.TF, LOC.is_en
+
 
 -- ================= 中文输入法索引（ime.json） =================
 local IME = { c1 = {}, c2 = {}, w1 = {}, w2 = {} }
@@ -863,6 +1278,8 @@ local function load_data()
       desc = t[5] or "", x = t[6] or 0, y = t[7] or 0, en = t[8] or "", note = t[9] or "",
       img = t[10] or "", trig = t[11] or "", thumb = t[12] or "", tag = t[13] or "",
       desc_en = t[14] or "", area_en = t[15] or "",
+      name_ru = t[16] or "", desc_ru = t[17] or "", area_ru = t[18] or "",
+      trig_ru = t[19] or "", note_ru = t[20] or "",
     }
     D.tasks[#D.tasks + 1] = task
     D.byid[task.id] = task
@@ -872,9 +1289,45 @@ local function load_data()
   end
   D.guides = data.u or {}
   for _, lb in ipairs(data.l or {}) do
-    D.labels[#D.labels + 1] = { lb[1], lb[2] or 0, lb[3] or 0, lb[4] or lb[1] }
+    D.labels[#D.labels + 1] = { lb[1], lb[2] or 0, lb[3] or 0, lb[4] or lb[1], lb[5] or lb[4] or lb[1] }
   end
   D.total = #D.tasks
+  local ruraw = vh.read_file("data_ru.json")
+  if ruraw and ruraw ~= "" then
+    local ruok, rud = pcall(vh.json.decode, ruraw)
+    if ruok and type(rud) == "table" then
+      if type(rud.t) == "table" then
+        for i, rt in ipairs(rud.t) do
+          local task = D.tasks[i]
+          if task and type(rt) == "table" then
+            task.name_ru = rt[1] or ""
+            task.desc_ru = rt[2] or ""
+            task.area_ru = rt[3] or ""
+            task.trig_ru = rt[4] or ""
+            task.note_ru = rt[5] or ""
+          end
+        end
+      end
+      if type(rud.l) == "table" then
+        for i, rl in ipairs(rud.l) do
+          if D.labels[i] and type(rl) == "string" and rl ~= "" then
+            D.labels[i][5] = rl
+          end
+        end
+      end
+      if type(rud.u) == "table" then
+        for slug, rg in pairs(rud.u) do
+          local g = D.guides[slug]
+          if g and type(rg) == "table" then
+            if rg.intro_ru then g.intro_ru = rg.intro_ru end
+            if rg.how_ru then g.how_ru = rg.how_ru end
+            if rg.tip_ru then g.tip_ru = rg.tip_ru end
+          end
+        end
+      end
+      vh.log("data_ru.json loaded")
+    end
+  end
   D.area_en_of = {}
   for _, t in ipairs(D.tasks) do
     if t.area and t.area ~= "" and t.area_en and t.area_en ~= "" and not D.area_en_of[t.area] then D.area_en_of[t.area] = t.area_en end
@@ -986,7 +1439,8 @@ local function load_progress()
   if type(st.active) == "string" and D.byid[st.active] then S.active = st.active end
   if type(st.last_selected) == "string" and D.byid[st.last_selected] then S.last_selected = st.last_selected end
   if type(st.ui) == "table" then S.ui = st.ui end
-  if type(st.lang_mode) == "string" and (st.lang_mode == "auto" or st.lang_mode == "zh" or st.lang_mode == "en") then S.lang_mode = st.lang_mode end
+  if type(st.lang_mode) == "string" and (st.lang_mode == "auto" or st.lang_mode == "zh" or st.lang_mode == "en" or st.lang_mode == "ru") then S.lang_mode = st.lang_mode end
+  LOC.apply_fonts()
   -- 最近搜索：只收合法 UTF-8 的短字符串，最多 6 条（与 RECENT.MAX 一致）
   S.recent_search = {}
   if type(st.recent_search) == "table" then
@@ -1013,15 +1467,17 @@ local function nearest_str(t)
   for _, lb in ipairs(D.labels) do
     local dx, dy = lb[2] - t.x, lb[3] - t.y
     local d = math.sqrt(dx * dx + dy * dy)
-      if not best or d < best.d then best = { d = d, name = (is_en() and lb[4]) or lb[1], dx = dx, dy = dy } end
+      if not best or d < best.d then best = { d = d, name = (LOC.is_ru() and lb[5]) or (is_en() and lb[4]) or lb[1], dx = dx, dy = dy } end
   end
   if not best then return "" end
   local atan2 = math.atan2 or math.atan
   local ang = math.deg(atan2(best.dx, best.dy)) % 360
   local idx = math.floor(((ang + 22.5) % 360) / 45) + 1
-  local direction = is_en() and (LOC.DIRS_EN[idx] or "N") or (DIRS[idx] or "北")
+  local direction = LOC.is_ru() and (LOC.DIRS_RU[idx] or "С") or (is_en() and (LOC.DIRS_EN[idx] or "N") or (DIRS[idx] or "北"))
   local dist
-  if is_en() then
+  if LOC.is_ru() then
+    if best.d < 1000 then dist = string.format("%.0f м", best.d) else dist = string.format("%.1f км", best.d / 1000) end
+  elseif is_en() then
     if best.d < 1000 then dist = string.format("%.0f m", best.d) else dist = string.format("%.1f km", best.d / 1000) end
   elseif best.d < 1000 then dist = string.format("%.0f 米", best.d) else dist = string.format("%.1f 公里", best.d / 1000) end
   return best.name .. " · " .. direction .. " " .. dist
@@ -1042,6 +1498,7 @@ local function generic_group_intro(gi)
   local g = D.groups[gi]
   local total = D.gtotal[gi] or 0
   local areas = D.top_areas[gi] or {}
+  if LOC.is_ru() then return string.format("Категория «%s»: %d точек по всей Леониде.", LOC.L_gname(g), total) end
   if is_en() then return string.format("Category %s: %d spots across Leonida.", LOC.L_gname(g), total) end
   local s = string.format("「%s」类内容，全图共 %d 个点位", g and g.name or "", total)
   if #areas > 0 then s = s .. "，主要分布在" .. table.concat(areas, "、") .. "等地。" else s = s .. "。" end
@@ -1194,7 +1651,7 @@ function KB.reset()
 end
 -- 候选行只在中文模式、正在打拼音时出现
 function KB.cands_visible()
-  return (not is_en()) and (ui.search_comp or "") ~= ""
+  return (not is_en() and not LOC.is_ru()) and (ui.search_comp or "") ~= ""
 end
 -- 第 r 行里覆盖列 col 的格子序号
 function KB.cell_at(r, col)
@@ -1686,6 +2143,10 @@ function NEAR.autorefresh()
 end
 
 function NEAR.dist(d)
+  if LOC.is_ru() then
+    if d < 1000 then return string.format("%.0f м", d) end
+    return string.format("%.1f км", d / 1000)
+  end
   if d < 1000 then return string.format(is_en() and "%.0f m" or "%.0f 米", d) end
   return string.format(is_en() and "%.1f km" or "%.1f 公里", d / 1000)
 end
@@ -1904,7 +2365,7 @@ local function has_whole_word(text, term)
 end
 
 local function run_search()
-  local q = string.lower(search_text())
+  local q = LOC.utf8_lower(search_text())
   local terms = {}
   for w in q:gmatch("%S+") do terms[#terms + 1] = w end
   if #terms == 0 then
@@ -1920,17 +2381,19 @@ local function run_search()
   end
   local scored = {}
   local en_mode = is_en()
+  local ru_mode = LOC.is_ru()
   for _, t in ipairs(D.tasks) do
     local name = string.lower(t.name or "")
+    local ru_n = LOC.utf8_lower(t.name_ru or "")
     local en = string.lower(t.en or "")
-    local area = string.lower(t.area or "") .. " " .. string.lower(t.area_en or "")
+    local area = string.lower(t.area or "") .. " " .. string.lower(t.area_en or "") .. " " .. LOC.utf8_lower(t.area_ru or "")
     local g = D.groups[t.gi] or {}
     local b = D.buckets[D.bindex[g.bucket] or 0] or {}
-    local gname = string.lower((g.name_en or "") ~= "" and (g.name or "") .. " " .. g.name_en or g.name or "")
-    local bname = string.lower((b.slug and LOC.BUCKET_EN[b.slug]) and (LOC.BUCKET_EN[b.slug] .. " " .. (b.name or "")) or (b.name or ""))
-    local desc = string.lower(t.desc or "") .. " " .. string.lower(t.desc_en or "")
-    local taghay = string.lower(t.tag or "") .. " " .. string.lower(LOC.TAG_EN[t.tag] or "")
-    local hay = name .. " " .. en .. " " .. area .. " " .. bname .. " " .. gname .. " " .. desc .. " " .. taghay
+    local gname = string.lower((g.name_en or "") ~= "" and (g.name or "") .. " " .. g.name_en or g.name or "") .. " " .. LOC.utf8_lower((g.slug and LOC.GROUP_RU[g.slug]) or "")
+    local bname = string.lower((b.slug and LOC.BUCKET_EN[b.slug]) and (LOC.BUCKET_EN[b.slug] .. " " .. (b.name or "")) or (b.name or "")) .. " " .. LOC.utf8_lower((b.slug and LOC.BUCKET_RU[b.slug]) or "")
+    local desc = string.lower(t.desc or "") .. " " .. string.lower(t.desc_en or "") .. " " .. LOC.utf8_lower(t.desc_ru or "")
+    local taghay = string.lower(t.tag or "") .. " " .. string.lower(LOC.TAG_EN[t.tag] or "") .. " " .. LOC.utf8_lower(LOC.TAG_RU[t.tag] or "")
+    local hay = name .. " " .. ru_n .. " " .. en .. " " .. area .. " " .. bname .. " " .. gname .. " " .. desc .. " " .. taghay
     -- 拼音字段：名称/区域/分类/大类的全拼与首字母
     local nf, ni = t.nf or "", t.ni or ""
     local af, ai = t.af or "", t.ai or ""
@@ -1941,14 +2404,24 @@ local function run_search()
     for _, term in ipairs(terms) do
       if not string.find(hay, term, 1, true) then
         -- 输入只可能是字母数字，查不到原文就再查拼音（英文界面下不混拼音首字母，避免单字母误匹配）
-        if not ((not is_en()) and term:match("^[a-z0-9]+$") and string.find(pyhay, term, 1, true)) then
+        if not ((not is_en() and not LOC.is_ru()) and term:match("^[a-z0-9]+$") and string.find(pyhay, term, 1, true)) then
           okall = false; break
         end
       end
     end
     if okall then
       local score = 0
-      if en_mode then
+      if ru_mode then
+        for _, term in ipairs(terms) do
+          if ru_n == term or en == term then score = score + 240
+          elseif string.find(ru_n, term, 1, true) then score = score + 160
+          elseif string.find(en, term, 1, true) then score = score + 130
+          elseif string.find(gname, term, 1, true) then score = score + 60
+          elseif string.find(area, term, 1, true) then score = score + 35
+          elseif string.find(taghay, term, 1, true) then score = score + 25
+          else score = score + 10 end
+        end
+      elseif en_mode then
         -- 英文模式：标题命中只取标题档位分（不混描述/分类零头以免同名条目互相压位）；未命中标题才看分类/区域/正文
         local g_en = string.lower((g.name_en and g.name_en ~= "") and g.name_en or "")
         local b_en = string.lower((b.slug and LOC.BUCKET_EN[b.slug]) or "")
@@ -2238,7 +2711,7 @@ end
 -- 单字符进搜索词：英文模式直接追加；中文模式先进拼音串出候选
 function KB.type(ch)
   local comp = ui.search_comp or ""
-  if is_en() then
+  if is_en() or LOC.is_ru() then
     local q = ui.search_q or ""
     if #q < 80 then ui.search_q = q .. ch; run_search() end
     return
@@ -2261,7 +2734,7 @@ function KB.type(ch)
 end
 
 function KB.space()
-  if is_en() then KB.type(" ") return end
+  if is_en() or LOC.is_ru() then KB.type(" ") return end
   if (ui.search_comp or "") ~= "" then
     ime_flush_comp(true)
     return
@@ -2519,13 +2992,14 @@ function LOC.cycle_lang(step)
   for i, m in ipairs(LOC.LANG_MODES) do if m == cur then idx = i end end
   idx = ((idx - 1 + (step or 1)) % #LOC.LANG_MODES) + 1
   S.lang_mode = LOC.LANG_MODES[idx]
-  if S.lang_mode == "en" then
+  if S.lang_mode == "en" or S.lang_mode == "ru" then
     ui.search_comp = ""
     ui.search_cands = {}
     KB.in_cand = false
   end
+  LOC.apply_fonts()
   save_state()
-  local label = S.lang_mode == "zh" and LOC.T("语言已设为：中文") or (S.lang_mode == "en" and LOC.T("语言已设为：English") or T("语言已设为：跟随系统"))
+  local label = S.lang_mode == "ru" and LOC.T("语言已设为：Русский") or (S.lang_mode == "zh" and LOC.T("语言已设为：中文") or (S.lang_mode == "en" and LOC.T("语言已设为：English") or T("语言已设为：跟随系统")))
   notice(label)
 end
 
@@ -2893,12 +3367,12 @@ end
 local function draw_header()
   grad(28, 12, 40, 40, C.OCEAN, C.MAGENTA, true, 12, 0)
   txt("JM", 48, 21, 18, C.WHITE, 1, FT.num)
-  txt(is_en() and "JaviMap · GTA6 Map" or "GTA6 内置地图", 78, 13, 19, C.CHAMP, 0, FT.bold)
-  txt(is_en() and "by jav · JaviMap" or "加威出品 · JaviMap", 78, 39, 11.5, C.TEXT2, 0, FT.reg)
+  txt(LOC.is_ru() and "JaviMap · Карта GTA6" or (is_en() and "JaviMap · GTA6 Map" or "GTA6 内置地图"), 78, 13, 19, C.CHAMP, 0, FT.bold)
+  txt(LOC.is_ru() and "JaviMap · Русская версия" or (is_en() and "by jav · JaviMap" or "加威出品 · JaviMap"), 78, 39, 11.5, C.TEXT2, 0, FT.reg)
 
   local cur = current_task()
   if cur then
-    txt(TF("当前目的地：%s", truncate(LOC.L_tname(cur), is_en() and 34 or 18)), X1, 13, 12.5, C.CHAMP, 2, FT.bold)
+    txt(TF("当前目的地：%s", truncate(LOC.L_tname(cur), (is_en() or LOC.is_ru()) and 34 or 18)), X1, 13, 12.5, C.CHAMP, 2, FT.bold)
   else
     txt(T("尚未设置目的地"), X1, 13, 12, C.TEXT3, 2, FT.reg)
   end
@@ -2937,8 +3411,8 @@ local function draw_tabs()
     end
     local gx = x + 13
     grad(gx, y + 7, 22, 22, active and c1 or al(c1, 0x99), active and c2 or al(c2, 0x66), true, 7, 0)
-    txt(is_en() and (LOC.TAB_GLYPH_EN[tb.key] or "·") or tb.glyph, gx + 11, y + 11, 11.5, C.WHITE, 1, FT.bold)
-    txt(truncate(T(tb.label), 18), gx + 30, y + 10, is_en() and 12 or 13.5, active and C.CHAMP or C.TEXT2, 0, FT.bold)
+    txt(LOC.is_ru() and (LOC.TAB_GLYPH_RU[tb.key] or "·") or (is_en() and (LOC.TAB_GLYPH_EN[tb.key] or "·") or tb.glyph), gx + 11, y + 11, 11.5, C.WHITE, 1, FT.bold)
+    txt(truncate(T(tb.label), 18), gx + 30, y + 10, (is_en() or LOC.is_ru()) and 11.5 or 13.5, active and C.CHAMP or C.TEXT2, 0, FT.bold)
   end
 end
 
@@ -3010,7 +3484,7 @@ local function footer_hints()
           { p = B, k = "Esc", l = "完成" },
         }
       end
-      if is_en() then
+      if is_en() or LOC.is_ru() then
         return {
           { k = "A-Z/0-9", l = "输入" },
           { p = A, k = "Enter", l = "完成输入" },
@@ -3164,7 +3638,7 @@ local function draw_home()
       outline(x, y, cw2, ch, 0xFFFFFF20, 18, 1.2)
     end
     grad(x + 24, y + 22, 48, 48, c1, c2, true, 13, 0)
-    txt(is_en() and ({ "R", "E", "C", "A" })[i] or (bc.glyph or "·"), x + 48, y + 32, 20, C.WHITE, 1, FT.bold)
+    txt(LOC.is_ru() and ({ "С", "П", "К", "А" })[i] or (is_en() and ({ "R", "E", "C", "A" })[i] or (bc.glyph or "·")), x + 48, y + 32, 20, C.WHITE, 1, FT.bold)
     txt(LOC.L_bname(b), x + 86, y + 20, 20, C.CHAMP, 0, FT.bold)
     txt(truncate(T(bc.sub or ""), 44), x + 86, y + 50, 11.5, C.TEXT2, 0, FT.reg)
     local total = D.btotal[b.slug] or 0
@@ -3631,14 +4105,22 @@ local function draw_detail_card(t, dx, dy, dw, dh, mode)
   local body_max = dy + dh - 58
   local guide = D.guides[g.slug] or {}
   local desc = ""
-  if is_en() then
+  if LOC.is_ru() then
+    desc = (t.desc_ru and t.desc_ru ~= "") and t.desc_ru or ((t.desc_en and t.desc_en ~= "") and t.desc_en or generic_group_intro(t.gi))
+  elseif is_en() then
     desc = (t.desc_en and t.desc_en ~= "") and t.desc_en or generic_group_intro(t.gi)
   else
     desc = (t.desc and t.desc ~= "") and t.desc or generic_group_intro(t.gi)
   end
   local how = LOC.gfield(guide, "how")
-  local trigger = is_en() and ((how ~= "") and how or T("到达图中标记的位置即可触发或拾取；具体条件以游戏内提示为准。"))
-    or ((t.trig and t.trig ~= "") and t.trig or ((how ~= "") and how or T("到达图中标记的位置即可触发或拾取；具体条件以游戏内提示为准。")))
+  local trigger
+  if LOC.is_ru() then
+    trigger = (t.trig_ru and t.trig_ru ~= "") and t.trig_ru or ((how ~= "") and how or T("到达图中标记的位置即可触发或拾取；具体条件以游戏内提示为准。"))
+  elseif is_en() then
+    trigger = (how ~= "") and how or T("到达图中标记的位置即可触发或拾取；具体条件以游戏内提示为准。")
+  else
+    trigger = (t.trig and t.trig ~= "") and t.trig or ((how ~= "") and how or T("到达图中标记的位置即可触发或拾取；具体条件以游戏内提示为准。"))
+  end
   -- 正文可滚动：按当前偏移整体上移画出来（裁剪在卡片正文区），画完量出总高度，再把偏移夹进范围
   local body_top = ty
   if ui.detail_id ~= t.id then
@@ -3655,8 +4137,9 @@ local function draw_detail_card(t, dx, dy, dw, dh, mode)
   if tip ~= "" then
     end_y = draw_section(T("提示"), tip, tx, end_y, dw - 52, far, C.TEAL)
   end
-  if t.note and t.note ~= "" and not (is_en() and LOC.has_cjk(t.note)) then
-    end_y = draw_section(T("补充"), t.note, tx, end_y, dw - 52, far, C.TEXT3)
+  local note_txt = (LOC.is_ru() and t.note_ru and t.note_ru ~= "") and t.note_ru or t.note
+  if note_txt and note_txt ~= "" and not ((is_en() or LOC.is_ru()) and LOC.has_cjk(note_txt)) then
+    end_y = draw_section(T("补充"), note_txt, tx, end_y, dw - 52, far, C.TEXT3)
   end
   vh.draw.clip()
   local view_h = body_max - body_top
@@ -4169,7 +4652,7 @@ local function draw_settings()
     txt(row.title, x + 22, yy + 7, 14.5, tc, 0, FT.bold)
     txt(row.sub, x + 22, yy + 30, 10.8, C.TEXT2, 0, FT.reg)
     if row.lang then
-      local cur_lbl = (S.lang_mode == "zh") and "中文" or ((S.lang_mode == "en") and "English" or T("跟随系统"))
+      local cur_lbl = (S.lang_mode == "ru") and "Русский" or ((S.lang_mode == "zh") and "中文" or ((S.lang_mode == "en") and "English" or T("跟随系统")))
       local lx, lw = x + w - 136, 112
       solid(lx, yy + 14, lw, 24, al(C.TEAL, 0x2C), 12)
       outline(lx, yy + 14, lw, 24, al(C.TEAL, 0x88), 12, 1.0)
