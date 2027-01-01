@@ -70,7 +70,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn log_line(log_fn: usize, msg: &str) {
+pub(crate) fn log_line(log_fn: usize, msg: &str) {
     if log_fn == 0 {
         return;
     }
@@ -87,7 +87,7 @@ fn valid_img_id(id: &str) -> bool {
 }
 
 // 读 Windows 系统代理（HKCU Internet Settings），返回 host:port（去掉协议前缀）
-fn system_proxy_hostport() -> Option<String> {
+pub(crate) fn system_proxy_hostport() -> Option<String> {
     unsafe {
         let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
         let mut enable: u32 = 0;
@@ -139,7 +139,7 @@ fn system_proxy_hostport() -> Option<String> {
     }
 }
 
-fn http_get(url: &str, proxy: Option<&str>) -> Result<Vec<u8>, String> {
+pub(crate) fn http_get(url: &str, proxy: Option<&str>) -> Result<Vec<u8>, String> {
     unsafe {
         let (is_https, rest) = if let Some(r) = url.strip_prefix("https://") {
             (true, r)

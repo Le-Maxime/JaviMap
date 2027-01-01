@@ -74,8 +74,10 @@ static SUB_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 pub(crate) static OWN_MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 const F6_DIAGNOSTICS: bool = false;
 static IMG_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
+static UPD_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
 
 mod img;
+mod updater;
 mod input_host;
 mod input_policy;
 mod raw_filter;
@@ -318,7 +320,10 @@ unsafe fn script_main_impl() {
     }
     if let Some(d) = data_dir.clone() {
         if !IMG_WORKER_STARTED.swap(true, Ordering::AcqRel) {
-            img::spawn_worker(d, log as usize);
+            img::spawn_worker(d.clone(), log as usize);
+        }
+        if !UPD_WORKER_STARTED.swap(true, Ordering::AcqRel) {
+            updater::spawn_worker(d, log as usize);
         }
     }
 
@@ -597,6 +602,7 @@ unsafe extern "C" fn on_unload() {
     OPEN.store(false, Ordering::Release);
     raw_filter::READER_READY.store(false, Ordering::Release);
     IMG_WORKER_STARTED.store(false, Ordering::Release);
+    UPD_WORKER_STARTED.store(false, Ordering::Release);
     REGISTERED.store(false, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }

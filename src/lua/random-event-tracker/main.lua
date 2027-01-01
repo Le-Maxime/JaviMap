@@ -359,6 +359,8 @@ local S = {
     auto_done = false,
     -- 到达自动标记完成的读秒时间（秒，5–60，默认 10）
     auto_done_s = 10,
+    check_updates = true,
+    show_update_notice = true,
     near_random = false, near_egg = false, near_collectible = true, near_activity = true,
     near_yellow_loot_box = false, near_scoop_container = false,
     near_done = false, near_ticks_open = true,
@@ -485,6 +487,12 @@ function LOC.ensure_ru_pack()
   end
   LOC.RU_PACK = pk
   if pk.ui then LOC.RU = pk.ui end
+  LOC.RU = LOC.RU or {}
+  if not LOC.RU["检查更新"] then LOC.RU["检查更新"] = "Проверять обновления" end
+  if not LOC.RU["启动时自动检查 GitHub 是否有新版本"] then LOC.RU["启动时自动检查 GitHub 是否有新版本"] = "Автоматически проверять наличие новых версий на GitHub" end
+  if not LOC.RU["显示更新提示"] then LOC.RU["显示更新提示"] = "Показывать уведомление об обновлении" end
+  if not LOC.RU["发现新版本时在界面右上角显示提示"] then LOC.RU["发现新版本时在界面右上角显示提示"] = "Показывать плашку в углу мода, когда доступна новая версия" end
+  if not LOC.RU["发现新版本 %s"] then LOC.RU["发现新版本 %s"] = "Обнаружена новая версия %s" end
   if pk.tag_ui then LOC.TAG_RU = pk.tag_ui end
   if pk.group_ui then LOC.GROUP_RU = pk.group_ui end
   if pk.bucket_ui then LOC.BUCKET_RU = pk.bucket_ui end
@@ -687,6 +695,11 @@ LOC.EN = {
   ["长按 %s / 空格 标记完成"] = "Hold %s / Space to mark done",
   ["显示偏好与进度管理"] = "Display, language and progress",
   ["自己画黄点标记"] = "Custom yellow pin",
+  ["检查更新"] = "Check for updates",
+  ["启动时自动检查 GitHub 是否有新版本"] = "Automatically check GitHub for new releases on startup",
+  ["显示更新提示"] = "Show update notice",
+  ["发现新版本时在界面右上角显示提示"] = "Show a corner notice when a new version is available",
+  ["发现新版本 %s"] = "Update available: %s",
   ["额外绘制一个带名称的黄色位置标记"] = "Also draw a named yellow marker on the map",
   ["重置全部进度"] = "Reset all progress",
   ["清空完成记录和目的地，操作前会二次确认"] = "Clear completion marks and destination (asks first)",
@@ -890,6 +903,40 @@ LOC.GROUP_EN = {
 LOC.BUCKET_EN = { random = "Random Events", egg = "Easter Eggs", collectible = "Collectibles", activity = "Activities" }
 LOC.TAB_GLYPH_EN = { home = "H", random = "R", egg = "E", collectible = "C", activity = "A", pick = "N", settings = "S" }
 LOC.DIRS_EN = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
+
+LOC.upd_state = { available = false, latest = "", at = -1e9 }
+
+function LOC.upd_refresh(force)
+  local now = (os.clock and os.clock()) or 0
+  if not force and (now - (LOC.upd_state.at or -1e9)) < 2.0 then return end
+  LOC.upd_state.at = now
+  local ok, raw = pcall(vh.read_file, "update_status.json")
+  if not ok or not raw or raw == "" then return end
+  local dok, st = pcall(vh.json.decode, raw)
+  if dok and type(st) == "table" then
+    LOC.upd_state.available = (st.available == true)
+    LOC.upd_state.latest = tostring(st.latest or "")
+  end
+end
+
+function LOC.upd_draw_notice()
+  if S.prefs.check_updates == false or S.prefs.show_update_notice == false then return end
+  LOC.upd_refresh(false)
+  if not LOC.upd_state.available or LOC.upd_state.latest == "" then return end
+  local ver = LOC.upd_state.latest
+  if string.sub(ver, 1, 1) ~= "v" and string.sub(ver, 1, 1) ~= "V" then ver = "v" .. ver end
+  local msg = TF("发现新版本 %s", ver)
+  local fsize = 11
+  local tw = V.real_w(msg, fsize, FT.bold)
+  local pw = math.ceil(tw + 26)
+  local ph = 24
+  local px = DW - 18 - pw
+  local py = 54
+  solid(px, py, pw, ph, 0x16241CEE, 12)
+  outline(px, py, pw, ph, al(C.GREEN, 0xCC), 12, 1.2)
+  solid(px + 9, py + 9, 6, 6, C.GREEN, 3)
+  txt(msg, px + 20, py + 5, fsize, C.GREEN, 0, FT.bold)
+end
 
 function LOC.T(s0)
   if not s0 then return s0 end
@@ -2785,6 +2832,8 @@ local function settings_rows()
   if S.prefs.auto_done == true then
     rows[#rows + 1] = { id = "auto_done_s", title = T("完成读秒时间"), sub = "", slider = true }
   end
+  rows[#rows + 1] = { id = "check_updates", title = T("检查更新"), sub = T("启动时自动检查 GitHub 是否有新版本"), pref = "check_updates" }
+  rows[#rows + 1] = { id = "show_update_notice", title = T("显示更新提示"), sub = T("发现新版本时在界面右上角显示提示"), pref = "show_update_notice" }
   rows[#rows + 1] = { id = "scale", title = T("界面缩放"), sub = T("以屏幕中心为原点缩放面板（默认 100%）；被裁切或觉得太大时调小"), scale = true }
   rows[#rows + 1] = { id = "host", title = T("宿主缩放系数"), sub = T("宿主叠层被 Windows 放大时选对应档位（VODKA 1.5× 选 150%）"), host = true }
   rows[#rows + 1] = { id = "reset", title = T("重置全部进度"), sub = T("清空完成记录和目的地，操作前会二次确认"), danger = true }
@@ -2933,6 +2982,17 @@ local function settings_activate()
     S.prefs.dest_hud = not (S.prefs.dest_hud ~= false)
     save_state()
     HUD.at = -1e9
+  elseif id == "check_updates" then
+    local next_on = not (S.prefs.check_updates ~= false)
+    S.prefs.check_updates = next_on
+    save_state()
+    if next_on then
+      pcall(vh.write_file, "update_check.req", tostring(os.time()))
+      LOC.upd_state.at = -1e9
+    end
+  elseif id == "show_update_notice" then
+    S.prefs.show_update_notice = not (S.prefs.show_update_notice ~= false)
+    save_state()
   elseif id == "auto_done" then
     -- 到达自动标记完成：读秒进度 + 完成特效（读秒时间在下面那行调）
     S.prefs.auto_done = not (S.prefs.auto_done == true)
@@ -5144,6 +5204,7 @@ local function draw()
   elseif ui.view == "pick" then draw_pick()
   elseif ui.view == "settings" then draw_settings() end
   draw_footer()
+  if LOC.upd_draw_notice then LOC.upd_draw_notice() end
   if ui.confirm then draw_confirm() end
   MOUSE.hover = find_hit(MOUSE.px, MOUSE.py)
   draw_mouse_cursor()
