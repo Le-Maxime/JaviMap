@@ -418,29 +418,30 @@ end
 -- Unicode lower/upper for Latin ASCII + Cyrillic (Lua string.lower only handles ASCII)
 function LOC.case_map(s, to_upper)
   s = tostring(s or "")
-  local out = {}
-  local i, n = 1, #s
-  while i <= n do
-    local b1 = string.byte(s, i)
-    local cp, step = b1, 1
-    if b1 >= 0xC0 and b1 < 0xE0 and i + 1 <= n then
-      cp = (b1 - 0xC0) * 64 + (string.byte(s, i + 1) - 0x80); step = 2
-    elseif b1 >= 0xE0 and b1 < 0xF0 and i + 2 <= n then
-      cp = (b1 - 0xE0) * 4096 + (string.byte(s, i + 1) - 0x80) * 64 + (string.byte(s, i + 2) - 0x80); step = 3
+  if to_upper then
+    s = s:upper()
+    if s:find("[\208\209]") then
+      if not LOC._L2U then
+        local m = {}
+        for cp = 0x430, 0x44F do m[utf8.char(cp)] = utf8.char(cp - 32) end
+        m[utf8.char(0x451)] = utf8.char(0x401)
+        LOC._L2U = m
+      end
+      s = s:gsub("[\208\209][\128-\191]", LOC._L2U)
     end
-    if to_upper then
-      if cp >= 97 and cp <= 122 then cp = cp - 32
-      elseif cp >= 0x430 and cp <= 0x44F then cp = cp - 32
-      elseif cp == 0x451 then cp = 0x401 end
-    else
-      if cp >= 65 and cp <= 90 then cp = cp + 32
-      elseif cp >= 0x410 and cp <= 0x42F then cp = cp + 32
-      elseif cp == 0x401 then cp = 0x451 end
+  else
+    s = s:lower()
+    if s:find("[\208\209]") then
+      if not LOC._U2L then
+        local m = {}
+        for cp = 0x410, 0x42F do m[utf8.char(cp)] = utf8.char(cp + 32) end
+        m[utf8.char(0x401)] = utf8.char(0x451)
+        LOC._U2L = m
+      end
+      s = s:gsub("[\208\209][\128-\191]", LOC._U2L)
     end
-    out[#out + 1] = utf8.char(cp)
-    i = i + step
   end
-  return table.concat(out)
+  return s
 end
 
 function LOC.lower(s) return LOC.case_map(s, false) end
@@ -2183,8 +2184,90 @@ local function has_whole_word(text, term)
   end
 end
 
+-- Prebuilt per-task lowercase hay + scoring strings (built ONCE per session in background chunks; mode-independent)
+function LOC.sidx_row(t)
+  pcall(LOC.ensure_ru_pack)
+  local g = D.groups[t.gi] or {}
+  local b = D.buckets[D.bindex[g.bucket] or 0] or {}
+  local name = LOC.lower(t.name or "")
+  local en = LOC.lower(t.en or "")
+  local area_base = LOC.lower(t.area or "") .. " " .. LOC.lower(t.area_en or "")
+  local gname_base = LOC.lower((g.name_en or "") ~= "" and (g.name or "") .. " " .. g.name_en or g.name or "")
+  local bname_base = LOC.lower((b.slug and LOC.BUCKET_EN[b.slug]) and (LOC.BUCKET_EN[b.slug] .. " " .. (b.name or "")) or (b.name or ""))
+  local desc_base = LOC.lower(t.desc or "") .. " " .. LOC.lower(t.desc_en or "")
+  local taghay = LOC.lower(t.tag or "") .. " " .. LOC.lower(LOC.TAG_EN[t.tag] or "")
+  local ru_name = LOC.fold_search(t.name_ru or "")
+  local ru_g = (g.name_ru and g.name_ru ~= "") and g.name_ru or (D.groups[t.gi] and LOC.GROUP_RU and g.slug and LOC.GROUP_RU[g.slug]) or ""
+  local ru_b = (LOC.BUCKET_RU and b.slug and LOC.BUCKET_RU[b.slug]) or ""
+  local ru_tag = (t.tag and LOC.TAG_RU and LOC.TAG_RU[t.tag]) or t.tag or ""
+  local ar_ru_part = LOC.fold_search(t.area_ru or "")
+  local g_ru = LOC.fold_search(ru_g)
+  local b_ru = LOC.fold_search(ru_b)
+  local ru_tag_f = LOC.fold_search(ru_tag)
+  local desc_ru_f = LOC.fold_search(t.desc_ru or "")
+  local area_ru_full = area_base .. " " .. ar_ru_part
+  local gname_ru_full = gname_base .. " " .. g_ru
+  local bname_ru_full = bname_base .. " " .. b_ru
+  local taghay_ru_full = taghay .. " " .. ru_tag_f
+  local desc_ru_full = desc_base .. " " .. desc_ru_f
+  local hay_base = name .. " " .. en .. " " .. area_base .. " " .. bname_base .. " " .. gname_base .. " " .. desc_base .. " " .. taghay
+  local hay_ru_raw = (ru_name ~= "" and (ru_name .. " ") or "") .. name .. " " .. en .. " " .. area_ru_full .. " " .. bname_ru_full .. " " .. gname_ru_full .. " " .. desc_ru_full .. " " .. taghay_ru_full
+  local hay_ru = LOC.fold_search(hay_ru_raw)
+  local nf, ni, af, ai = t.nf or "", t.ni or "", t.af or "", t.ai or ""
+  local gnf, gni = g.pnf or "", g.pni or ""
+  local bnf, bni = b.pnf or "", b.pni or ""
+  local pyhay = nf .. " " .. ni .. " " .. af .. " " .. ai .. " " .. gnf .. " " .. gni .. " " .. bnf .. " " .. bni
+  return {
+    name = name, en = en, ru_name = ru_name,
+    area = area_base, gname = gname_base, bname = bname_base, desc = desc_base,
+    hay_base = hay_base, hay_ru = hay_ru, pyhay = pyhay,
+    nf = nf, ni = ni, af = af, ai = ai, gnf = gnf, gni = gni, bnf = bnf, bni = bni,
+    g_ru = g_ru, b_ru = b_ru, ar_ru = LOC.fold_search(t.area_ru or t.area or ""),
+    g_en = LOC.lower((g.name_en and g.name_en ~= "") and g.name_en or ""),
+    b_en = LOC.lower((b.slug and LOC.BUCKET_EN[b.slug]) or ""),
+    ar_en = LOC.lower(t.area_en or ""), d_en = LOC.lower(t.desc_en or ""),
+  }
+end
+
+function LOC.sidx_step(count)
+  if not LOC._sidx_rows then
+    LOC._sidx_rows = {}
+    LOC._sidx_next = 1
+    LOC._sidx_done = false
+  end
+  if LOC._sidx_done then return true end
+  local rows = LOC._sidx_rows
+  local i = LOC._sidx_next or 1
+  local total = #D.tasks
+  local n = 0
+  while i <= total and n < count do
+    if rows[i] == nil then
+      rows[i] = LOC.sidx_row(D.tasks[i])
+      n = n + 1
+    end
+    i = i + 1
+  end
+  LOC._sidx_next = i
+  local all_done = true
+  for k = 1, total do
+    if rows[k] == nil then all_done = false break end
+  end
+  if all_done then
+    LOC._sidx_done = true
+    LOC._sidx_next = total + 1
+  end
+  return LOC._sidx_done
+end
+
+if vh.every then
+  pcall(vh.every, 15, function()
+    if not LOC._sidx_done then pcall(LOC.sidx_step, 400) end
+  end)
+end
+
 local function run_search()
-  local q = LOC.is_ru() and LOC.fold_search(search_text()) or string.lower(search_text())
+  local ru_mode = LOC.is_ru()
+  local q = ru_mode and LOC.fold_search(search_text()) or string.lower(search_text())
   local terms = {}
   for w in q:gmatch("%S+") do terms[#terms + 1] = w end
   if #terms == 0 then
@@ -2198,42 +2281,27 @@ local function run_search()
     ui.list_scroll = 1
     return
   end
+  if not LOC._sidx_rows then
+    LOC._sidx_rows = {}
+    LOC._sidx_next = 1
+    LOC._sidx_done = false
+  end
+  if not LOC._sidx_done then LOC.sidx_step(400) end
+  local sidx = LOC._sidx_rows
   local scored = {}
   local en_mode = is_en()
-  local ru_mode = LOC.is_ru()
-  for _, t in ipairs(D.tasks) do
-    local name = LOC.lower(t.name or "")
-    local en = LOC.lower(t.en or "")
-    local ru_name = ru_mode and LOC.fold_search(t.name_ru or "") or ""
-    local area = LOC.lower(t.area or "") .. " " .. LOC.lower(t.area_en or "") .. (ru_mode and (" " .. LOC.fold_search(t.area_ru or "")) or "")
-    local g = D.groups[t.gi] or {}
-    local b = D.buckets[D.bindex[g.bucket] or 0] or {}
-    local gname = LOC.lower((g.name_en or "") ~= "" and (g.name or "") .. " " .. g.name_en or g.name or "")
-    local bname = LOC.lower((b.slug and LOC.BUCKET_EN[b.slug]) and (LOC.BUCKET_EN[b.slug] .. " " .. (b.name or "")) or (b.name or ""))
-    local desc = LOC.lower(t.desc or "") .. " " .. LOC.lower(t.desc_en or "")
-    local taghay = LOC.lower(t.tag or "") .. " " .. LOC.lower(LOC.TAG_EN[t.tag] or "")
-    if ru_mode then
-      local ru_g = D.groups[t.gi] and LOC.L_gname(D.groups[t.gi]) or ""
-      local ru_b = LOC.L_bname(b)
-      local ru_tag = LOC.tag_txt(t.tag)
-      gname = gname .. " " .. LOC.fold_search(ru_g)
-      bname = bname .. " " .. LOC.fold_search(ru_b)
-      taghay = taghay .. " " .. LOC.fold_search(ru_tag)
-      desc = desc .. " " .. LOC.fold_search(t.desc_ru or "")
+  local can_py = (not en_mode)
+  for ti, t in ipairs(D.tasks) do
+    local c = sidx[ti]
+    if not c then
+      c = LOC.sidx_row(t)
+      sidx[ti] = c
     end
-    local hay = (ru_mode and (ru_name .. " ") or "") .. name .. " " .. en .. " " .. area .. " " .. bname .. " " .. gname .. " " .. desc .. " " .. taghay
-    if ru_mode then hay = LOC.fold_search(hay) end
-    -- 拼音字段：名称/区域/分类/大类的全拼与首字母
-    local nf, ni = t.nf or "", t.ni or ""
-    local af, ai = t.af or "", t.ai or ""
-    local gnf, gni = g.pnf or "", g.pni or ""
-    local bnf, bni = b.pnf or "", b.pni or ""
-    local pyhay = nf .. " " .. ni .. " " .. af .. " " .. ai .. " " .. gnf .. " " .. gni .. " " .. bnf .. " " .. bni
+    local hay = ru_mode and c.hay_ru or c.hay_base
     local okall = true
     for _, term in ipairs(terms) do
       if not string.find(hay, term, 1, true) then
-        -- 输入只可能是字母数字，查不到原文就再查拼音（英文界面下不混拼音首字母，避免单字母误匹配）
-        if not ((not is_en()) and term:match("^[a-z0-9]+$") and string.find(pyhay, term, 1, true)) then
+        if not (can_py and term:match("^[a-z0-9]+$") and string.find(c.pyhay, term, 1, true)) then
           okall = false; break
         end
       end
@@ -2241,9 +2309,7 @@ local function run_search()
     if okall then
       local score = 0
       if ru_mode then
-        local g_ru = LOC.fold_search(LOC.L_gname(g))
-        local b_ru = LOC.fold_search(LOC.L_bname(b))
-        local ar_ru = LOC.fold_search(t.area_ru or t.area or "")
+        local ru_name = c.ru_name
         for _, term in ipairs(terms) do
           if ru_name ~= "" then
             if ru_name == term then
@@ -2256,11 +2322,11 @@ local function run_search()
               score = score + 95
             end
           end
-          if string.find(g_ru, term, 1, true) then score = score + 22 end
-          if string.find(b_ru, term, 1, true) then score = score + 16 end
-          if string.find(ar_ru, term, 1, true) then score = score + 16 end
-          if string.find(en, term, 1, true) then score = score + 12 end
-          if string.find(name, term, 1, true) then score = score + 8 end
+          if string.find(c.g_ru, term, 1, true) then score = score + 22 end
+          if string.find(c.b_ru, term, 1, true) then score = score + 16 end
+          if string.find(c.ar_ru, term, 1, true) then score = score + 16 end
+          if string.find(c.en, term, 1, true) then score = score + 12 end
+          if string.find(c.name, term, 1, true) then score = score + 8 end
         end
         local full_q = q:match("^%s*(.-)%s*$") or q
         if #terms > 1 and ru_name ~= "" and full_q ~= "" then
@@ -2269,10 +2335,7 @@ local function run_search()
         end
       elseif en_mode then
         -- 英文模式：标题命中只取标题档位分（不混描述/分类零头以免同名条目互相压位）；未命中标题才看分类/区域/正文
-        local g_en = string.lower((g.name_en and g.name_en ~= "") and g.name_en or "")
-        local b_en = string.lower((b.slug and LOC.BUCKET_EN[b.slug]) or "")
-        local ar_en = string.lower(t.area_en or "")
-        local d_en = nil
+        local en = c.en
         for _, term in ipairs(terms) do
           local p_en = string.find(en, term, 1, true)
           if p_en then
@@ -2287,30 +2350,29 @@ local function run_search()
               if not prev:match("[%w]") then score = score + 120 else score = score + 90 end
             end
           else
-            if g_en ~= "" and string.find(g_en, term, 1, true) then score = score + 22 end
-            if b_en ~= "" and string.find(b_en, term, 1, true) then score = score + 16 end
-            if ar_en ~= "" and string.find(ar_en, term, 1, true) then score = score + 16 end
-            if d_en == nil then d_en = string.lower(t.desc_en or "") end
-            if d_en ~= "" and string.find(d_en, term, 1, true) then score = score + 4 end
+            if c.g_en ~= "" and string.find(c.g_en, term, 1, true) then score = score + 22 end
+            if c.b_en ~= "" and string.find(c.b_en, term, 1, true) then score = score + 16 end
+            if c.ar_en ~= "" and string.find(c.ar_en, term, 1, true) then score = score + 16 end
+            if c.d_en ~= "" and string.find(c.d_en, term, 1, true) then score = score + 4 end
           end
         end
-        -- 多词完整查询命中英文全名或全名前缀时额外加权（如 unique buck 直接排第一）
         local full_q = q:match("^%s*(.-)%s*$") or q
         if #terms > 1 and en ~= "" and full_q ~= "" then
           if en == full_q then score = score + 400
           elseif string.sub(en, 1, #full_q) == full_q then score = score + 90 end
         end
       else
+        local name = c.name
         for _, term in ipairs(terms) do
           if string.sub(name, 1, #term) == term then score = score + 100
           elseif string.find(name, term, 1, true) then score = score + 70 end
-          if string.find(en, term, 1, true) then score = score + 40 end
-          if string.find(gname, term, 1, true) then score = score + 30 end
-          if string.find(bname, term, 1, true) then score = score + 26 end
-          if string.find(area, term, 1, true) then score = score + 20 end
-          if string.find(desc, term, 1, true) then score = score + 10 end
+          if string.find(c.en, term, 1, true) then score = score + 40 end
+          if string.find(c.gname, term, 1, true) then score = score + 30 end
+          if string.find(c.bname, term, 1, true) then score = score + 26 end
+          if string.find(c.area, term, 1, true) then score = score + 20 end
+          if string.find(c.desc, term, 1, true) then score = score + 10 end
           if term:match("^[a-z0-9]+$") then
-            -- 全拼：前缀 > 包含；首字母分值低一些，避免单字母把无关条目顶上来
+            local nf, ni, gnf, gni, bnf, bni, af, ai = c.nf, c.ni, c.gnf, c.gni, c.bnf, c.bni, c.af, c.ai
             if nf ~= "" then
               if string.sub(nf, 1, #term) == term then score = score + 88
               elseif string.find(nf, term, 1, true) then score = score + 62 end
@@ -2329,7 +2391,8 @@ local function run_search()
         end
       end
       if S.done[t.id] then score = score - 5 end
-      scored[#scored + 1] = { score = score, t = t, k = ru_mode and (ru_name ~= "" and ru_name or en) or (en_mode and en or name) }
+      local k_name = ru_mode and (c.ru_name ~= "" and c.ru_name or c.en) or (en_mode and c.en or c.name)
+      scored[#scored + 1] = { score = score, t = t, k = k_name }
     end
   end
   table.sort(scored, function(a, b)

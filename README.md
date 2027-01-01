@@ -8,14 +8,14 @@ An in-game interactive map & checklist overlay for **GTA6 PC Story Mode (offline
 
 ## Download / 下载
 
-- **GitHub Release (recommended)**: https://github.com/ctform/JaviMap/releases/latest (`javimap-v0.9.0.zip`, current: **v0.9.0**)
+- **GitHub Release (recommended)**: https://github.com/ctform/JaviMap/releases/latest (`javimap-v0.9.1.zip`, current: **v0.9.1**)
 - **Mod listing (gta6-mods.io)**: https://gta6-mods.io/mods/javimap-built-in-map-assistant-5-199-spots-gps-waypoints-en
 - **Official guide**: https://javimap.app.workbuddy.host/?sharecode=EHDGGNS66O
 
 ### AI one-click install / AI 一键安装
 
-> 请帮我安装 GTA6 内置地图（JaviMap v0.9.0）：下载并解压
-> https://github.com/ctform/JaviMap/releases/download/v0.9.0/javimap-v0.9.0.zip
+> 请帮我安装 GTA6 内置地图（JaviMap v0.9.1）：下载并解压
+> https://github.com/ctform/JaviMap/releases/download/v0.9.1/javimap-v0.9.1.zip
 > 然后读取包里的 `AI_INSTALL.md`，严格按它合并到我的 GTA 游戏 mods 目录，保留已有 `progress.json`。找不到目录或下载失败就先问我，不要猜。
 
 ## Highlights / 功能亮点
