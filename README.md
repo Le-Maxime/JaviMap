@@ -6,6 +6,8 @@ An in-game interactive map & checklist overlay for **GTA6 PC Story Mode (offline
 
 > **ONLY for offline Story Mode. NEVER use in GTA Online / multiplayer.**
 
+**English / 中文** · [Русский](README.ru.md)
+
 ## Download / 下载
 
 - **GitHub Release (recommended)**: https://github.com/ctform/JaviMap/releases/latest (`javimap-v0.9.1.zip`, current: **v0.9.1**)
