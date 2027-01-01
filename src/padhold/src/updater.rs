@@ -11,6 +11,28 @@ use std::time::Duration;
 const RELEASES_API_URL: &str = "https://api.github.com/repos/ctform/JaviMap/releases/latest";
 const RELEASES_WEB_URL: &str = "https://github.com/ctform/JaviMap/releases/latest";
 
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(
+        hwnd: *mut std::ffi::c_void,
+        op: *const u16,
+        file: *const u16,
+        params: *const u16,
+        dir: *const u16,
+        show: i32,
+    ) -> isize;
+}
+
+fn open_releases_page(log_fn: usize) {
+    let op: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    let url: Vec<u16> = RELEASES_WEB_URL.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    crate::img::log_line(
+        log_fn,
+        &format!("gta6-map-pad-hold: open releases page result={res}"),
+    );
+}
+
 fn read_current_version(dir: &Path) -> String {
     let text = match std::fs::read_to_string(dir.join("manifest.ini")) {
         Ok(s) => s,
@@ -140,8 +162,11 @@ fn worker_loop(dir: PathBuf, log_fn: usize, generation: u64) {
     }
 
     let req_path = dir.join("update_check.req");
+    let open_path = dir.join("update_open.req");
     let mut last_req = std::fs::read_to_string(&req_path).unwrap_or_default().trim().to_string();
+    let mut last_open = std::fs::read_to_string(&open_path).unwrap_or_default().trim().to_string();
     let mut checked = false;
+    let mut tick: u32 = 0;
 
     if should_check_updates(&dir) {
         run_check(&dir, log_fn);
@@ -154,7 +179,16 @@ fn worker_loop(dir: PathBuf, log_fn: usize, generation: u64) {
         if crate::GENERATION.load(Ordering::Acquire) != generation {
             break;
         }
-        std::thread::sleep(Duration::from_millis(1000));
+        std::thread::sleep(Duration::from_millis(200));
+        let open_req = std::fs::read_to_string(&open_path).unwrap_or_default().trim().to_string();
+        if !open_req.is_empty() && open_req != last_open {
+            last_open = open_req;
+            open_releases_page(log_fn);
+        }
+        tick = tick.wrapping_add(1);
+        if tick % 5 != 0 {
+            continue;
+        }
         let req = std::fs::read_to_string(&req_path).unwrap_or_default().trim().to_string();
         if !req.is_empty() && req != last_req {
             last_req = req;

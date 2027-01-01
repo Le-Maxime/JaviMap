@@ -493,6 +493,10 @@ function LOC.ensure_ru_pack()
   if not LOC.RU["显示更新提示"] then LOC.RU["显示更新提示"] = "Показывать уведомление об обновлении" end
   if not LOC.RU["发现新版本时在界面右上角显示提示"] then LOC.RU["发现新版本时在界面右上角显示提示"] = "Показывать плашку в углу мода, когда доступна новая версия" end
   if not LOC.RU["发现新版本 %s"] then LOC.RU["发现新版本 %s"] = "Обнаружена новая версия %s" end
+  if not LOC.RU["打开"] then LOC.RU["打开"] = "Открыть" end
+  if not LOC.RU["打开发布页"] then LOC.RU["打开发布页"] = "Открыть релиз на GitHub" end
+  if not LOC.RU["在浏览器中打开最新版本下载页面"] then LOC.RU["在浏览器中打开最新版本下载页面"] = "Открыть страницу новой версии в браузере" end
+  if not LOC.RU["已在浏览器打开 GitHub 发布页"] then LOC.RU["已在浏览器打开 GitHub 发布页"] = "Страница релиза открыта в браузере" end
   if pk.tag_ui then LOC.TAG_RU = pk.tag_ui end
   if pk.group_ui then LOC.GROUP_RU = pk.group_ui end
   if pk.bucket_ui then LOC.BUCKET_RU = pk.bucket_ui end
@@ -700,6 +704,10 @@ LOC.EN = {
   ["显示更新提示"] = "Show update notice",
   ["发现新版本时在界面右上角显示提示"] = "Show a corner notice when a new version is available",
   ["发现新版本 %s"] = "Update available: %s",
+  ["打开"] = "Open",
+  ["打开发布页"] = "Open GitHub release",
+  ["在浏览器中打开最新版本下载页面"] = "Open the latest release download page in your browser",
+  ["已在浏览器打开 GitHub 发布页"] = "Opened GitHub release page in browser",
   ["额外绘制一个带名称的黄色位置标记"] = "Also draw a named yellow marker on the map",
   ["重置全部进度"] = "Reset all progress",
   ["清空完成记录和目的地，操作前会二次确认"] = "Clear completion marks and destination (asks first)",
@@ -904,7 +912,14 @@ LOC.BUCKET_EN = { random = "Random Events", egg = "Easter Eggs", collectible = "
 LOC.TAB_GLYPH_EN = { home = "H", random = "R", egg = "E", collectible = "C", activity = "A", pick = "N", settings = "S" }
 LOC.DIRS_EN = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 
-LOC.upd_state = { available = false, latest = "", at = -1e9 }
+LOC.upd_state = { available = false, latest = "", at = -1e9, open_seq = 0 }
+
+function LOC.upd_open_release()
+  LOC.upd_state.open_seq = (LOC.upd_state.open_seq or 0) + 1
+  local token = tostring(os.time()) .. "-" .. tostring(LOC.upd_state.open_seq)
+  pcall(vh.write_file, "update_open.req", token)
+  pcall(vh.notify, LOC.T("已在浏览器打开 GitHub 发布页"))
+end
 
 function LOC.upd_refresh(force)
   local now = (os.clock and os.clock()) or 0
@@ -925,16 +940,17 @@ function LOC.upd_draw_notice()
   if not LOC.upd_state.available or LOC.upd_state.latest == "" then return end
   local ver = LOC.upd_state.latest
   if string.sub(ver, 1, 1) ~= "v" and string.sub(ver, 1, 1) ~= "V" then ver = "v" .. ver end
-  local msg = LOC.TF("发现新版本 %s", ver)
+  local msg = LOC.TF("发现新版本 %s", ver) .. " · " .. LOC.T("打开") .. " ↗"
   local fsize = 11
   local tw = V.real_w(msg, fsize, FT.bold)
-  local pw = math.ceil(tw + 26)
+  local pw = math.ceil(tw + 28)
   local ph = 22
   local px = math.floor((DW - pw) / 2)
   local py = 54
-  solid(px, py, pw, ph, 0x16241CEE, 12)
-  outline(px, py, pw, ph, al(C.GREEN, 0xCC), 12, 1.2)
-  solid(px + 9, py + 9, 6, 6, C.GREEN, 3)
+  local hov = hot(px, py, pw, ph, function() LOC.upd_open_release() end)
+  solid(px, py, pw, ph, hov and 0x223A2BFF or 0x16241CEE, 12)
+  outline(px, py, pw, ph, hov and C.GREEN or al(C.GREEN, 0xCC), 12, hov and 1.5 or 1.2)
+  solid(px + 9, py + 8, 6, 6, C.GREEN, 3)
   txt(msg, px + 20, py + 5, fsize, C.GREEN, 0, FT.bold)
 end
 
@@ -2834,6 +2850,9 @@ local function settings_rows()
   end
   rows[#rows + 1] = { id = "check_updates", title = T("检查更新"), sub = T("启动时自动检查 GitHub 是否有新版本"), pref = "check_updates" }
   rows[#rows + 1] = { id = "show_update_notice", title = T("显示更新提示"), sub = T("发现新版本时在界面右上角显示提示"), pref = "show_update_notice" }
+  if LOC.upd_state and LOC.upd_state.available then
+    rows[#rows + 1] = { id = "open_update_url", title = T("打开发布页"), sub = T("在浏览器中打开最新版本下载页面") }
+  end
   rows[#rows + 1] = { id = "scale", title = T("界面缩放"), sub = T("以屏幕中心为原点缩放面板（默认 100%）；被裁切或觉得太大时调小"), scale = true }
   rows[#rows + 1] = { id = "host", title = T("宿主缩放系数"), sub = T("宿主叠层被 Windows 放大时选对应档位（VODKA 1.5× 选 150%）"), host = true }
   rows[#rows + 1] = { id = "reset", title = T("重置全部进度"), sub = T("清空完成记录和目的地，操作前会二次确认"), danger = true }
@@ -2993,6 +3012,8 @@ local function settings_activate()
   elseif id == "show_update_notice" then
     S.prefs.show_update_notice = not (S.prefs.show_update_notice ~= false)
     save_state()
+  elseif id == "open_update_url" then
+    LOC.upd_open_release()
   elseif id == "auto_done" then
     -- 到达自动标记完成：读秒进度 + 完成特效（读秒时间在下面那行调）
     S.prefs.auto_done = not (S.prefs.auto_done == true)
