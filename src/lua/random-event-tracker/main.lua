@@ -934,7 +934,7 @@ function LOC.upd_refresh(force)
   end
 end
 
-function LOC.upd_draw_notice()
+function LOC.upd_draw_notice(hot_fn)
   if S.prefs.check_updates == false or S.prefs.show_update_notice == false then return end
   LOC.upd_refresh(false)
   if not LOC.upd_state.available or LOC.upd_state.latest == "" then return end
@@ -947,7 +947,7 @@ function LOC.upd_draw_notice()
   local ph = 22
   local px = math.floor((DW - pw) / 2)
   local py = 54
-  local hov = hot(px, py, pw, ph, function() LOC.upd_open_release() end)
+  local hov = hot_fn and hot_fn(px, py, pw, ph, function() LOC.upd_open_release() end) or false
   solid(px, py, pw, ph, hov and 0x223A2BFF or 0x16241CEE, 12)
   outline(px, py, pw, ph, hov and C.GREEN or al(C.GREEN, 0xCC), 12, hov and 1.5 or 1.2)
   solid(px + 9, py + 8, 6, 6, C.GREEN, 3)
@@ -5225,7 +5225,7 @@ local function draw()
   elseif ui.view == "pick" then draw_pick()
   elseif ui.view == "settings" then draw_settings() end
   draw_footer()
-  if LOC.upd_draw_notice then LOC.upd_draw_notice() end
+  if LOC.upd_draw_notice then LOC.upd_draw_notice(hot) end
   if ui.confirm then draw_confirm() end
   MOUSE.hover = find_hit(MOUSE.px, MOUSE.py)
   draw_mouse_cursor()
