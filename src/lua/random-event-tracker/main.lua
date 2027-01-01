@@ -925,12 +925,12 @@ function LOC.upd_draw_notice()
   if not LOC.upd_state.available or LOC.upd_state.latest == "" then return end
   local ver = LOC.upd_state.latest
   if string.sub(ver, 1, 1) ~= "v" and string.sub(ver, 1, 1) ~= "V" then ver = "v" .. ver end
-  local msg = TF("发现新版本 %s", ver)
+  local msg = LOC.TF("发现新版本 %s", ver)
   local fsize = 11
   local tw = V.real_w(msg, fsize, FT.bold)
   local pw = math.ceil(tw + 26)
-  local ph = 24
-  local px = DW - 18 - pw
+  local ph = 22
+  local px = math.floor((DW - pw) / 2)
   local py = 54
   solid(px, py, pw, ph, 0x16241CEE, 12)
   outline(px, py, pw, ph, al(C.GREEN, 0xCC), 12, 1.2)
